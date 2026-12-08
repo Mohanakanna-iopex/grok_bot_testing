@@ -28,6 +28,13 @@ function memoryStorage(initial) {
   const data = Object.assign({}, initial);
   return {
     data,
+    get length() {
+      return Object.keys(data).length;
+    },
+    key(index) {
+      const keys = Object.keys(data);
+      return index >= 0 && index < keys.length ? keys[index] : null;
+    },
     getItem(key) {
       return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
     },
@@ -199,31 +206,72 @@ test('loadTasks returns an empty list when storage is missing or blocked', () =>
   const warnings = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
+  const previous = global.localStorage;
+  delete global.localStorage;
   try {
     assert.deepEqual(tracker.loadTasks(memoryStorage()), []);
     assert.deepEqual(tracker.loadTasks({ getItem() { throw new Error('blocked'); } }), []);
     assert.equal(tracker.saveTasks([task()], { setItem() { throw new Error('quota'); } }), false);
+    assert.equal(tracker.saveTasks([task()]), false);
+    assert.equal(tracker.saveTasks([task()], {}), false);
+    assert.equal(tracker.readStoredState().available, false);
+    assert.equal(tracker.readStoredState().persist, false);
   } finally {
     console.warn = original;
+    if (previous === undefined) {
+      delete global.localStorage;
+    } else {
+      global.localStorage = previous;
+    }
   }
-  assert.ok(warnings.length >= 2);
+  assert.ok(warnings.length >= 4);
 });
 
-test('corrupt storage is backed up and invalid tasks are dropped', () => {
+function corruptKeys(store) {
+  return Object.keys(store.data).filter((key) => key.startsWith(tracker.STORAGE_KEY + '.corrupt-'));
+}
+
+test('corruptBackupKey builds the timestamped backup id', () => {
+  assert.equal(tracker.corruptBackupKey(1000), 'iopexTaskTracker.v1.corrupt-1000');
+  assert.equal(tracker.corruptBackupKey('1004'), tracker.STORAGE_KEY + '.corrupt-1004');
+});
+
+test('corrupt storage is backed up once and invalid tasks are dropped', () => {
   const store = memoryStorage({ [tracker.STORAGE_KEY]: '{bad' });
   const warnings = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
   let loaded;
   try {
-    loaded = tracker.loadTasks(store, () => 1234);
+    let stamp = 1000;
+    for (let i = 0; i < 5; i += 1) {
+      loaded = tracker.loadTasks(store, () => stamp);
+      stamp += 1;
+    }
   } finally {
     console.warn = original;
   }
   assert.deepEqual(loaded, []);
-  assert.equal(store.data[tracker.STORAGE_KEY + '.corrupt-1234'], '{bad');
+  assert.deepEqual(corruptKeys(store), [tracker.STORAGE_KEY + '.corrupt-1000']);
+  assert.equal(store.data[tracker.STORAGE_KEY + '.corrupt-1000'], '{bad');
   assert.equal(store.data[tracker.STORAGE_KEY], '{bad');
   assert.ok(warnings.includes('Ignoring corrupt task tracker data.'));
+
+  const other = memoryStorage({ [tracker.STORAGE_KEY]: '{bad' });
+  console.warn = (message) => warnings.push(message);
+  try {
+    tracker.loadTasks(other, () => 1000);
+    other.data[tracker.STORAGE_KEY] = '[1,2,3]';
+    tracker.loadTasks(other, () => 1005);
+  } finally {
+    console.warn = original;
+  }
+  assert.deepEqual(corruptKeys(other).sort(), [
+    tracker.STORAGE_KEY + '.corrupt-1000',
+    tracker.STORAGE_KEY + '.corrupt-1005',
+  ]);
+  assert.equal(other.data[tracker.STORAGE_KEY + '.corrupt-1000'], '{bad');
+  assert.equal(other.data[tracker.STORAGE_KEY + '.corrupt-1005'], '[1,2,3]');
 
   const mixed = tracker.parseStoredEnvelope(JSON.stringify({
     version: 1,
@@ -232,12 +280,67 @@ test('corrupt storage is backed up and invalid tasks are dropped', () => {
       { id: '', title: 'Missing id', owner: 'Priya', dueDate: '2026-12-15', done: false },
       { id: 'x', title: 'Bad date', owner: 'Priya', dueDate: '15-12-2026', done: false },
       { id: 'y', title: 'Bad done', owner: 'Priya', dueDate: '2026-12-15', done: 'false' },
+      task({ id: 'long', title: 't'.repeat(201) }),
+      task({ id: 'wide', owner: 'o'.repeat(101) }),
+      task({ id: 't1', title: 'Duplicate id' }),
+      task({ id: 'kept', title: '  Trimmed title  ', owner: '  Trimmed owner  ' }),
+      task({ id: 'max', title: 'u'.repeat(200), owner: 'v'.repeat(100) }),
     ],
   }));
-  assert.equal(mixed.tasks.length, 1);
-  assert.equal(mixed.tasks[0].id, 't1');
+  assert.deepEqual(mixed.tasks.map((item) => item.id), ['t1', 'kept', 'max']);
+  assert.equal(mixed.tasks[1].title, 'Trimmed title');
+  assert.equal(mixed.tasks[1].owner, 'Trimmed owner');
+  assert.equal(mixed.tasks[2].title.length, 200);
+  assert.equal(mixed.tasks[2].owner.length, 100);
   assert.equal(mixed.backup, false);
   assert.match(mixed.warning, /invalid/i);
+});
+
+test('repeated corrupt loads stay within a tight quota', () => {
+  const raw = '{bad'.padEnd(1500000, 'x');
+  const limit = 5000000;
+  const data = { [tracker.STORAGE_KEY]: raw };
+  const store = {
+    data,
+    get length() {
+      return Object.keys(data).length;
+    },
+    key(index) {
+      const keys = Object.keys(data);
+      return index >= 0 && index < keys.length ? keys[index] : null;
+    },
+    getItem(key) {
+      return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
+    },
+    setItem(key, value) {
+      const next = String(value);
+      const used = Object.keys(data).reduce((sum, name) => {
+        if (name === key) {
+          return sum;
+        }
+        return sum + name.length + String(data[name]).length;
+      }, 0);
+      if (used + key.length + next.length > limit) {
+        throw new Error('quota');
+      }
+      data[key] = next;
+    },
+  };
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (message) => warnings.push(message);
+  try {
+    let stamp = 1000;
+    for (let i = 0; i < 5; i += 1) {
+      assert.deepEqual(tracker.loadTasks(store, () => stamp), []);
+      stamp += 1;
+    }
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(warnings.length, 5);
+  assert.deepEqual(corruptKeys(store), [tracker.STORAGE_KEY + '.corrupt-1000']);
+  assert.equal(store.data[tracker.STORAGE_KEY], raw);
 });
 
 test('an unknown storage version is not overwritten on load', () => {
@@ -251,14 +354,20 @@ test('an unknown storage version is not overwritten on load', () => {
   const warnings = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
+  let state;
   try {
     assert.deepEqual(tracker.loadTasks(store, () => 99), []);
+    state = tracker.readStoredState(store);
   } finally {
     console.warn = original;
   }
   assert.equal(store.data[tracker.STORAGE_KEY], raw);
   assert.equal(store.data[tracker.STORAGE_KEY + '.corrupt-99'], undefined);
   assert.ok(warnings.includes('Ignoring task tracker data from an unsupported version.'));
+  assert.equal(state.persist, false);
+  assert.equal(state.available, true);
+  assert.deepEqual(state.tasks, []);
+  assert.equal(store.data[tracker.STORAGE_KEY], raw);
 });
 
 test('the add form keeps required fields and lets script validation run', () => {
@@ -326,7 +435,8 @@ test('applyAddSubmission appends a trimmed task or reports the first invalid fie
   assert.equal(tasks.length, 1);
 });
 
-function createPage() {
+function createPage(options) {
+  const settings = options || {};
   const ids = new Map();
 
   function appendChild(child) {
@@ -459,6 +569,10 @@ function createPage() {
   const list = register(make('ul'), 'task-list');
   const empty = register(make('p'), 'empty-state');
   const status = register(make('p'), 'live-status');
+  const notice = register(make('p'), 'storage-notice');
+  notice.hidden = true;
+  notice.textContent = "Tasks can't be saved in this browser.";
+  const store = settings.storage || memoryStorage();
 
   function submit() {
     const event = {
@@ -473,8 +587,23 @@ function createPage() {
     return event;
   }
 
-  tracker.mount(doc);
-  return { doc, form, title, owner, due, titleError, ownerError, dueError, list, empty, status, submit };
+  tracker.mount(doc, { storage: store, now: settings.now });
+  return {
+    doc,
+    form,
+    title,
+    owner,
+    due,
+    titleError,
+    ownerError,
+    dueError,
+    list,
+    empty,
+    status,
+    notice,
+    store,
+    submit,
+  };
 }
 
 function findAll(node, className, acc) {
@@ -641,27 +770,108 @@ test('an empty submit after the repeat window shows the required errors', async 
   }
 });
 
-test('adding a task does not read or write localStorage', () => {
-  const stored = JSON.stringify({ version: 1, tasks: [task({ title: 'Stored' })] });
-  const store = memoryStorage({ [tracker.STORAGE_KEY]: stored });
-  const previous = global.localStorage;
-  global.localStorage = store;
+test('saved tasks load on mount and a new task is written before render', () => {
+  const storedTask = task({ id: 'stored', title: 'Stored report', owner: 'Priya', dueDate: '2026-12-07', done: true });
+  const store = memoryStorage({
+    [tracker.STORAGE_KEY]: JSON.stringify({ version: 1, tasks: [storedTask] }),
+  });
+  const page = createPage({ storage: store });
+  assert.equal(page.notice.hidden, true);
+  assert.equal(page.list.children.length, 1);
+  assert.equal(findAll(page.list, 'task-title')[0].textContent, 'Stored report');
+  assert.equal(findAll(page.list, 'task-owner')[0].textContent, 'Priya');
+  assert.equal(findAll(page.list, 'task-due')[0].textContent, '2026-12-07');
+  assert.equal(page.empty.hidden, true);
+
+  page.title.value = 'File taxes';
+  page.owner.value = 'Amir';
+  page.due.value = '2026-04-01';
+  page.submit();
+  assert.equal(page.list.children.length, 2);
+  const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
+  assert.equal(saved.version, 1);
+  assert.equal(saved.tasks[0].done, true);
+  assert.equal(saved.tasks[1].title, 'File taxes');
+  assert.equal(saved.tasks[1].owner, 'Amir');
+  assert.equal(saved.tasks[1].dueDate, '2026-04-01');
+  assert.equal(saved.tasks[1].done, false);
+
+  const reloaded = createPage({ storage: store });
+  assert.deepEqual(
+    findAll(reloaded.list, 'task-title').map((node) => node.textContent),
+    ['Stored report', 'File taxes'],
+  );
+  assert.equal(reloaded.list.children.length, 2);
+});
+
+test('done and deleted tasks stay that way after save and load', () => {
+  const tasks = [task({ id: 'a' }), task({ id: 'b' })];
+  assert.equal(tracker.toggleDone(tasks, 'a', true), true);
+  assert.equal(tracker.deleteTask(tasks, 'b'), true);
+  const store = memoryStorage();
+  assert.equal(tracker.saveTasks(tasks, store), true);
+  const loaded = tracker.loadTasks(store);
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].id, 'a');
+  assert.equal(loaded[0].done, true);
+  assert.equal(loaded[0].title, 'Prepare Q1 report');
+});
+
+test('an unknown storage version is not overwritten until the user adds a task', () => {
+  const raw = JSON.stringify({ version: 2, tasks: [task({ title: 'Future' })] });
+  const store = memoryStorage({ [tracker.STORAGE_KEY]: raw });
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (message) => warnings.push(message);
+  const page = createPage({ storage: store });
+  console.warn = original;
+  assert.ok(warnings.includes('Ignoring task tracker data from an unsupported version.'));
+  assert.equal(page.list.children.length, 0);
+  assert.equal(page.empty.textContent, 'No tasks yet.');
+  assert.equal(page.store.data[tracker.STORAGE_KEY], raw);
+  assert.equal(page.notice.hidden, true);
+
+  page.submit();
+  assert.equal(page.store.data[tracker.STORAGE_KEY], raw);
+  assert.equal(page.list.children.length, 0);
+
+  page.title.value = 'File taxes';
+  page.owner.value = 'Amir';
+  page.due.value = '2026-04-01';
+  page.submit();
+  const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
+  assert.equal(saved.version, 1);
+  assert.equal(saved.tasks.length, 1);
+  assert.equal(saved.tasks[0].title, 'File taxes');
+});
+
+test('a blocked store shows the notice and still keeps the task in memory', () => {
+  const blocked = {
+    getItem() {
+      throw new Error('blocked');
+    },
+    setItem() {
+      throw new Error('blocked');
+    },
+  };
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (message) => warnings.push(message);
+  let page;
   try {
-    const page = createPage();
+    page = createPage({ storage: blocked });
+    assert.equal(page.notice.hidden, false);
+    assert.equal(page.notice.textContent, "Tasks can't be saved in this browser.");
     assert.equal(page.list.children.length, 0);
-    assert.equal(page.empty.textContent, 'No tasks yet.');
     page.title.value = 'File taxes';
     page.owner.value = 'Amir';
     page.due.value = '2026-04-01';
     page.submit();
-    assert.equal(findAll(page.list, 'task-title')[0].textContent, 'File taxes');
-    assert.equal(store.data[tracker.STORAGE_KEY], stored);
-    assert.equal(Object.keys(store.data).length, 1);
   } finally {
-    if (previous === undefined) {
-      delete global.localStorage;
-    } else {
-      global.localStorage = previous;
-    }
+    console.warn = original;
   }
+  assert.equal(page.list.children.length, 1);
+  assert.equal(findAll(page.list, 'task-title')[0].textContent, 'File taxes');
+  assert.equal(page.notice.hidden, false);
+  assert.ok(warnings.includes('Task tracker storage is unavailable.'));
 });

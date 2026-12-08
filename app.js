@@ -203,10 +203,12 @@
     if (typeof value.id !== 'string' || value.id.length === 0) {
       return null;
     }
-    if (typeof value.title !== 'string' || value.title.trim().length === 0) {
+    const title = typeof value.title === 'string' ? value.title.trim() : '';
+    const owner = typeof value.owner === 'string' ? value.owner.trim() : '';
+    if (title.length < 1 || title.length > TITLE_MAX) {
       return null;
     }
-    if (typeof value.owner !== 'string' || value.owner.trim().length === 0) {
+    if (owner.length < 1 || owner.length > OWNER_MAX) {
       return null;
     }
     if (!isRealISODate(value.dueDate)) {
@@ -217,8 +219,8 @@
     }
     return {
       id: value.id,
-      title: value.title.trim(),
-      owner: value.owner.trim(),
+      title: title,
+      owner: owner,
       dueDate: value.dueDate,
       done: value.done,
       createdAt: typeof value.createdAt === 'number' && Number.isFinite(value.createdAt) ? value.createdAt : 0,
@@ -251,13 +253,15 @@
     }
 
     const tasks = [];
+    const seenIds = Object.create(null);
     let dropped = 0;
     for (let i = 0; i < data.tasks.length; i += 1) {
       const task = normalizeTask(data.tasks[i]);
-      if (task) {
-        tasks.push(task);
-      } else {
+      if (!task || seenIds[task.id]) {
         dropped += 1;
+      } else {
+        seenIds[task.id] = true;
+        tasks.push(task);
       }
     }
 
@@ -278,13 +282,76 @@
     };
   }
 
-  // Reads STORAGE_KEY and never writes it. An unknown version returns [] with
-  // parseStoredEnvelope().persist === false; do not save until the user edits (#5).
-  function loadTasks(storage, now) {
+  // Backup keys stay `iopexTaskTracker.v1.corrupt-<stamp>` (§4.3). The same raw
+  // payload is stored once so reloads do not fill the quota (#10).
+  function corruptBackupKey(stamp) {
+    return STORAGE_KEY + '.corrupt-' + stamp;
+  }
+
+  function storageKeys(store) {
+    if (!store || typeof store.key !== 'function' || typeof store.length !== 'number') {
+      return [];
+    }
+    const keys = [];
+    const count = store.length;
+    for (let i = 0; i < count; i += 1) {
+      let key = null;
+      try {
+        key = store.key(i);
+      } catch (err) {
+        key = null;
+      }
+      if (typeof key === 'string') {
+        keys.push(key);
+      }
+    }
+    return keys;
+  }
+
+  function hasIdenticalCorruptBackup(store, raw) {
+    const prefix = STORAGE_KEY + '.corrupt-';
+    const keys = storageKeys(store);
+    for (let i = 0; i < keys.length; i += 1) {
+      if (keys[i].indexOf(prefix) !== 0) {
+        continue;
+      }
+      try {
+        if (store.getItem(keys[i]) === raw) {
+          return true;
+        }
+      } catch (err) {
+        // Skip a backup that cannot be read and keep looking.
+      }
+    }
+    return false;
+  }
+
+  function writeCorruptBackup(store, raw, now) {
+    if (!store || typeof store.setItem !== 'function') {
+      return;
+    }
+    if (hasIdenticalCorruptBackup(store, raw)) {
+      return;
+    }
+    const stamp = typeof now === 'function' ? now() : Date.now();
+    const key = corruptBackupKey(stamp);
+    try {
+      if (typeof store.getItem === 'function' && store.getItem(key) != null) {
+        return;
+      }
+      store.setItem(key, raw);
+    } catch (err) {
+      console.warn('Task tracker storage is unavailable.');
+    }
+  }
+
+  // Reads STORAGE_KEY and never writes it. An unknown version keeps persist false
+  // so the page does not save until the user edits (#5).
+  function readStoredState(storage, now) {
     const store = storage || defaultStorage();
     if (!store || typeof store.getItem !== 'function') {
       console.warn('Task tracker storage is unavailable.');
-      return [];
+      return { tasks: [], persist: false, available: false };
     }
 
     let raw;
@@ -292,26 +359,29 @@
       raw = store.getItem(STORAGE_KEY);
     } catch (err) {
       console.warn('Task tracker storage is unavailable.');
-      return [];
+      return { tasks: [], persist: false, available: false };
     }
 
     if (raw == null) {
-      return [];
+      return { tasks: [], persist: true, available: true };
     }
 
     const parsed = parseStoredEnvelope(raw);
     if (parsed.warning) {
       console.warn(parsed.warning);
     }
-    if (parsed.backup && typeof store.setItem === 'function') {
-      try {
-        const stamp = typeof now === 'function' ? now() : Date.now();
-        store.setItem(STORAGE_KEY + '.corrupt-' + stamp, raw);
-      } catch (err) {
-        console.warn('Task tracker storage is unavailable.');
-      }
+    if (parsed.backup) {
+      writeCorruptBackup(store, raw, now);
     }
-    return parsed.tasks;
+    return {
+      tasks: parsed.tasks,
+      persist: parsed.persist,
+      available: true,
+    };
+  }
+
+  function loadTasks(storage, now) {
+    return readStoredState(storage, now).tasks;
   }
 
   function saveTasks(tasks, storage) {
@@ -412,12 +482,17 @@
     return item;
   }
 
-  // mount() renders state.tasks and handles the add form.
-  // #5 loads into that array before the first render and saves after a successful add.
-  function mount(doc) {
+  // mount() loads saved tasks before the first render and saves after a successful add.
+  // Mark done and delete call the same save once those controls exist (#3, #4).
+  function mount(doc, options) {
+    const settings = options && typeof options === 'object' ? options : {};
+    const storage = settings.storage;
+    const loaded = readStoredState(storage, settings.now);
     const state = {
-      tasks: [],
+      tasks: loaded.tasks,
       currentFilter: 'all',
+      // False for an unknown storage version until the user changes something.
+      safeToSave: loaded.persist,
     };
     const list = doc.getElementById('task-list');
     const empty = doc.getElementById('empty-state');
@@ -500,6 +575,29 @@
       return input && typeof input.value === 'string' ? input.value : '';
     }
 
+    function setStorageNotice(visible) {
+      const notice = doc.getElementById('storage-notice');
+      if (!notice) {
+        return;
+      }
+      notice.hidden = !visible;
+    }
+
+    function persistTasks() {
+      if (!state.safeToSave) {
+        return true;
+      }
+      const saved = saveTasks(state.tasks, storage);
+      if (!saved) {
+        setStorageNotice(true);
+      }
+      return saved;
+    }
+
+    if (!loaded.available) {
+      setStorageNotice(true);
+    }
+
     render();
 
     if (!form || typeof form.addEventListener !== 'function') {
@@ -540,7 +638,8 @@
         return;
       }
       ignoreEmptyUntil = Date.now() + repeatSubmitWindowMs;
-      // #5 calls saveTasks(state.tasks) here, before render.
+      state.safeToSave = true;
+      persistTasks();
       render();
       if (typeof form.reset === 'function') {
         form.reset();
@@ -564,6 +663,8 @@
     deleteTask: deleteTask,
     emptyStateMessage: emptyStateMessage,
     parseStoredEnvelope: parseStoredEnvelope,
+    corruptBackupKey: corruptBackupKey,
+    readStoredState: readStoredState,
     loadTasks: loadTasks,
     saveTasks: saveTasks,
     mount: mount,
