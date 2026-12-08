@@ -211,6 +211,83 @@ export function emptyStateMessage(filter: string, tasks: readonly Task[] | null 
   return 'No tasks yet.';
 }
 
+export type TaskFilter = 'all' | 'open' | 'done';
+
+export type TaskCounts = {
+  total: number;
+  open: number;
+  done: number;
+};
+
+export type AdjacentTaskIds = {
+  nextId: string;
+  previousId: string;
+};
+
+export function countTasks(tasks: readonly Task[] | null | undefined): TaskCounts {
+  if (!Array.isArray(tasks)) {
+    return { total: 0, open: 0, done: 0 };
+  }
+  let done = 0;
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i];
+    if (task && task.done) {
+      done += 1;
+    }
+  }
+  return { total: tasks.length, open: tasks.length - done, done };
+}
+
+// The counts line always uses this shape, including for 0 and 1: "3 tasks · 1 open · 2 done".
+export function formatTaskCounts(counts: TaskCounts): string {
+  return counts.total + ' tasks · ' + counts.open + ' open · ' + counts.done + ' done';
+}
+
+// Unknown filters match everything, the same rule as filterTasks.
+export function matchesFilter(filter: string, done: boolean): boolean {
+  if (filter === 'open') {
+    return done === false;
+  }
+  if (filter === 'done') {
+    return done === true;
+  }
+  return true;
+}
+
+export function adjacentTaskIds(
+  tasks: readonly { id: string }[] | null | undefined,
+  id: string,
+): AdjacentTaskIds {
+  if (!Array.isArray(tasks)) {
+    return { nextId: '', previousId: '' };
+  }
+  let index = -1;
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i];
+    if (task && task.id === id) {
+      index = i;
+      break;
+    }
+  }
+  const next = index >= 0 ? tasks[index + 1] : undefined;
+  const previous = index > 0 ? tasks[index - 1] : undefined;
+  return {
+    nextId: next ? next.id : '',
+    previousId: previous ? previous.id : '',
+  };
+}
+
+// Delay until the next local midnight. Built from calendar parts so a date-only
+// string is never parsed as UTC. A non-positive result waits a full local day.
+export function millisecondsUntilLocalMidnight(now: Date): number {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  const delay = next.getTime() - now.getTime();
+  if (delay > 0) {
+    return delay;
+  }
+  return 24 * 60 * 60 * 1000;
+}
+
 function firstInvalidField(errors: FieldErrors): string {
   for (let i = 0; i < FIELD_ORDER.length; i += 1) {
     const field = FIELD_ORDER[i];

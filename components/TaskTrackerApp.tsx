@@ -2,30 +2,45 @@
 
 import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from 'react';
 import { useTaskStore, type NoticeMode } from '../hooks/useTaskStore';
+import { useToday, type TodayClock } from '../hooks/useToday';
+import {
+  adjacentTaskIds,
+  emptyStateMessage,
+  filterTasks,
+  matchesFilter,
+  type TaskFilter,
+} from '../lib/domain';
 import type { NowFn, StorageLike } from '../lib/storage';
 import { AddTaskForm } from './AddTaskForm';
+import { EmptyState } from './EmptyState';
+import { FilterBar } from './FilterBar';
 import { LiveAnnouncer, type Announcement } from './LiveAnnouncer';
 import { StorageNotice } from './StorageNotice';
+import { TaskCounts } from './TaskCounts';
 import { TaskList } from './TaskList';
 import styles from './task-tracker.module.css';
 
 type TaskTrackerAppProps = {
   storage?: StorageLike | null;
   now?: NowFn;
+  clock?: TodayClock;
 };
 
-type DeleteFocus = {
+type MovedFocus = {
+  control: 'done' | 'delete';
   nextId: string;
   previousId: string;
 };
 
-export function TaskTrackerApp({ storage, now }: TaskTrackerAppProps) {
+export function TaskTrackerApp({ storage, now, clock }: TaskTrackerAppProps) {
   const store = useTaskStore({ storage, now });
+  const today = useToday(clock);
+  const [filter, setFilter] = useState<TaskFilter>('all');
   const titleRef = useRef<HTMLInputElement>(null);
   const doneRefs = useRef(new Map<string, HTMLInputElement>());
   const deleteRefs = useRef(new Map<string, HTMLButtonElement>());
   const pendingDoneFocus = useRef<string | null>(null);
-  const pendingDeleteFocus = useRef<DeleteFocus | null>(null);
+  const pendingMovedFocus = useRef<MovedFocus | null>(null);
   const [announcement, setAnnouncement] = useState<Announcement>({ id: 0, text: '' });
   const announceId = useRef(0);
 
@@ -43,11 +58,12 @@ export function TaskTrackerApp({ storage, now }: TaskTrackerAppProps) {
         box.focus();
       }
     }
-    const deleteFocus = pendingDeleteFocus.current;
-    if (deleteFocus) {
-      pendingDeleteFocus.current = null;
-      const next = deleteFocus.nextId ? deleteRefs.current.get(deleteFocus.nextId) : undefined;
-      const previous = deleteFocus.previousId ? deleteRefs.current.get(deleteFocus.previousId) : undefined;
+    const moved = pendingMovedFocus.current;
+    if (moved) {
+      pendingMovedFocus.current = null;
+      const refs = moved.control === 'done' ? doneRefs.current : deleteRefs.current;
+      const next = moved.nextId ? refs.get(moved.nextId) : undefined;
+      const previous = moved.previousId ? refs.get(moved.previousId) : undefined;
       if (next) {
         next.focus();
       } else if (previous) {
@@ -59,10 +75,23 @@ export function TaskTrackerApp({ storage, now }: TaskTrackerAppProps) {
   });
 
   function handleToggle(id: string, done: boolean) {
-    pendingDoneFocus.current = id;
+    const neighbors = adjacentTaskIds(filterTasks(store.tasks, filter), id);
     const result = store.toggle(id, done);
     if (!result.ok) {
+      pendingMovedFocus.current = null;
+      pendingDoneFocus.current = id;
       return;
+    }
+    if (matchesFilter(filter, done)) {
+      pendingMovedFocus.current = null;
+      pendingDoneFocus.current = id;
+    } else {
+      pendingDoneFocus.current = null;
+      pendingMovedFocus.current = {
+        control: 'done',
+        nextId: neighbors.nextId,
+        previousId: neighbors.previousId,
+      };
     }
     if (!result.saved) {
       announce("Change not saved. Tasks can't be saved in this browser.");
@@ -73,13 +102,12 @@ export function TaskTrackerApp({ storage, now }: TaskTrackerAppProps) {
     if (event.detail > 1) {
       return;
     }
-    const index = store.tasks.findIndex((task) => task.id === id);
-    const nextId = index >= 0 && store.tasks[index + 1] ? store.tasks[index + 1].id : '';
-    const previousId = index > 0 && store.tasks[index - 1] ? store.tasks[index - 1].id : '';
-    pendingDeleteFocus.current = { nextId, previousId };
+    const neighbors = adjacentTaskIds(filterTasks(store.tasks, filter), id);
+    pendingDoneFocus.current = null;
+    pendingMovedFocus.current = { control: 'delete', nextId: neighbors.nextId, previousId: neighbors.previousId };
     const result = store.remove(id);
     if (!result.ok) {
-      pendingDeleteFocus.current = null;
+      pendingMovedFocus.current = null;
       return;
     }
     announce(
@@ -124,6 +152,8 @@ export function TaskTrackerApp({ storage, now }: TaskTrackerAppProps) {
 
   const ready = store.status === 'ready';
   const notice: NoticeMode = store.notice;
+  const visibleTasks = filterTasks(store.tasks, filter);
+  const emptyMessage = ready ? emptyStateMessage(filter, store.tasks) : '';
 
   return (
     <main className={styles.main}>
@@ -134,18 +164,19 @@ export function TaskTrackerApp({ storage, now }: TaskTrackerAppProps) {
         onAdd={store.add}
         onAnnounce={announce}
       />
+      <FilterBar value={filter} onChange={setFilter} />
       <StorageNotice notice={notice} />
+      <TaskCounts tasks={store.tasks} ready={ready} />
       <TaskList
-        tasks={store.tasks}
+        tasks={visibleTasks}
+        today={today}
         ready={ready}
         doneRef={doneRef}
         deleteRef={deleteRef}
         onToggle={handleToggle}
         onDelete={handleDelete}
       />
-      <p id="empty-state" className={styles.empty} hidden={!ready || store.tasks.length > 0}>
-        No tasks yet.
-      </p>
+      <EmptyState message={emptyMessage} />
       <LiveAnnouncer announcement={announcement} />
     </main>
   );

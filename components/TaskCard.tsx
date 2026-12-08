@@ -2,21 +2,25 @@
 
 import type { MouseEvent, RefCallback } from 'react';
 import type { Task } from '../lib/domain';
+import { OverdueBadge } from './OverdueBadge';
 import styles from './task-tracker.module.css';
 
 type TaskCardProps = {
   task: Task;
+  overdue: boolean;
   doneRef: RefCallback<HTMLInputElement>;
   deleteRef: RefCallback<HTMLButtonElement>;
   onToggle: (id: string, done: boolean) => void;
   onDelete: (id: string, event: MouseEvent<HTMLButtonElement>) => void;
 };
 
-export function TaskCard({ task, doneRef, deleteRef, onToggle, onDelete }: TaskCardProps) {
+export function TaskCard({ task, overdue, doneRef, deleteRef, onToggle, onDelete }: TaskCardProps) {
   const doneName = 'Mark "' + task.title + '" as done';
   const deleteName = 'Delete task ' + task.title;
+  const cardClass = overdue ? styles.task + ' ' + styles.taskOverdue : task.done ? styles.taskDone : styles.task;
+  const titleClass = overdue ? styles.titleOverdue : task.done ? styles.titleDone : styles.title;
   return (
-    <li className={task.done ? styles.taskDone : styles.task} data-id={task.id}>
+    <li className={cardClass} data-id={task.id} data-overdue={overdue ? 'true' : 'false'}>
       <label className={styles.doneLabel}>
         <input
           ref={doneRef}
@@ -32,13 +36,14 @@ export function TaskCard({ task, doneRef, deleteRef, onToggle, onDelete }: TaskC
         <span aria-hidden="true">Done</span>
       </label>
       <div className={styles.body}>
-        <p className={task.done ? styles.titleDone : styles.title}>{task.title}</p>
+        <p className={titleClass}>{task.title}</p>
         <p className={styles.meta}>
           <span className={styles.visuallyHidden}>Owner </span>
           <span className={styles.owner}>{task.owner}</span>
           {' · '}
           <span className={styles.visuallyHidden}>Due </span>
-          <span className={styles.due}>{task.dueDate}</span>
+          <span className={overdue ? styles.dueOverdue : styles.due}>{task.dueDate}</span>
+          {overdue ? <OverdueBadge /> : null}
         </p>
       </div>
       <button
