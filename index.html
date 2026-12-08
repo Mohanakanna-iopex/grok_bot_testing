@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>iOPEX Task Tracker</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <h1>iOPEX Task Tracker</h1>
+    </header>
+    <main>
+      <form id="task-form" autocomplete="off" novalidate>
+        <div class="form-grid">
+          <div class="field">
+            <label for="task-title">Title</label>
+            <input id="task-title" name="title" type="text" required maxlength="200" autocomplete="off" aria-describedby="task-title-error">
+            <p id="task-title-error" class="error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="task-owner">Owner</label>
+            <input id="task-owner" name="owner" type="text" required maxlength="100" autocomplete="off" aria-describedby="task-owner-error">
+            <p id="task-owner-error" class="error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="task-due">Due date</label>
+            <input id="task-due" name="dueDate" type="date" required aria-describedby="task-due-error">
+            <p id="task-due-error" class="error" hidden></p>
+          </div>
+          <button type="submit">Add task</button>
+        </div>
+      </form>
+
+      <fieldset id="filter">
+        <legend>Show</legend>
+        <div class="choices">
+          <label><input type="radio" name="filter" value="all" checked> All</label>
+          <label><input type="radio" name="filter" value="open"> Open</label>
+          <label><input type="radio" name="filter" value="done"> Done</label>
+        </div>
+      </fieldset>
+
+      <p id="storage-notice" class="notice" hidden>Tasks can't be saved in this browser.</p>
+      <p id="task-counts" hidden></p>
+      <ul id="task-list" aria-label="Tasks"></ul>
+      <p id="empty-state">No tasks yet.</p>
+      <p id="live-status" class="visually-hidden" aria-live="polite"></p>
+    </main>
+  </body>
+</html>
