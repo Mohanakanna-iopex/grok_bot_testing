@@ -343,6 +343,61 @@ test('repeated corrupt loads stay within a tight quota', () => {
   assert.equal(store.data[tracker.STORAGE_KEY], raw);
 });
 
+test('a failed corrupt backup is not overwritten on the next add', () => {
+  const raw = '{bad';
+  const store = memoryStorage({ [tracker.STORAGE_KEY]: raw });
+  const write = store.setItem.bind(store);
+  store.setItem = (key, value) => {
+    if (String(key).startsWith(tracker.STORAGE_KEY + '.corrupt-')) {
+      throw new Error('quota');
+    }
+    write(key, value);
+  };
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (message) => warnings.push(message);
+  let page;
+  try {
+    const loaded = tracker.readStoredState(store, () => 1000);
+    assert.equal(loaded.persist, false);
+    assert.equal(loaded.keepStoredRaw, true);
+    assert.deepEqual(loaded.tasks, []);
+    assert.equal(corruptKeys(store).length, 0);
+    page = createPage({ storage: store, now: () => 1000 });
+    page.title.value = 'File taxes';
+    page.owner.value = 'Amir';
+    page.due.value = '2026-04-01';
+    page.submit();
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(page.list.children.length, 1);
+  assert.equal(findAll(page.list, 'task-title')[0].textContent, 'File taxes');
+  assert.equal(page.store.data[tracker.STORAGE_KEY], raw);
+  assert.equal(corruptKeys(page.store).length, 0);
+  assert.ok(warnings.includes('Task tracker storage is unavailable.'));
+});
+
+test('a corrupt backup stamp that is already taken gets a suffix', () => {
+  const store = memoryStorage({
+    [tracker.STORAGE_KEY]: '{bad',
+    [tracker.STORAGE_KEY + '.corrupt-1000']: 'other',
+  });
+  const original = console.warn;
+  console.warn = () => {};
+  let state;
+  try {
+    state = tracker.readStoredState(store, () => 1000);
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(state.persist, true);
+  assert.equal(state.keepStoredRaw, false);
+  assert.equal(store.data[tracker.STORAGE_KEY], '{bad');
+  assert.equal(store.data[tracker.STORAGE_KEY + '.corrupt-1000'], 'other');
+  assert.equal(store.data[tracker.STORAGE_KEY + '.corrupt-1000-1'], '{bad');
+});
+
 test('an unknown storage version is not overwritten on load', () => {
   const raw = JSON.stringify({ version: 2, tasks: [task()] });
   const store = memoryStorage({ [tracker.STORAGE_KEY]: raw });

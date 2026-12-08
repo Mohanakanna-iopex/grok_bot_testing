@@ -326,23 +326,37 @@
     return false;
   }
 
+  // Returns true when a copy of raw is stored. A failed write returns false so the
+  // caller can refuse to replace the main key (§4.3).
   function writeCorruptBackup(store, raw, now) {
     if (!store || typeof store.setItem !== 'function') {
-      return;
+      return false;
     }
     if (hasIdenticalCorruptBackup(store, raw)) {
-      return;
+      return true;
     }
     const stamp = typeof now === 'function' ? now() : Date.now();
-    const key = corruptBackupKey(stamp);
-    try {
-      if (typeof store.getItem === 'function' && store.getItem(key) != null) {
-        return;
+    const baseKey = corruptBackupKey(stamp);
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const key = attempt === 0 ? baseKey : baseKey + '-' + attempt;
+      try {
+        if (typeof store.getItem === 'function') {
+          const existing = store.getItem(key);
+          if (existing === raw) {
+            return true;
+          }
+          if (existing != null) {
+            continue;
+          }
+        }
+        store.setItem(key, raw);
+        return true;
+      } catch (err) {
+        console.warn('Task tracker storage is unavailable.');
+        return false;
       }
-      store.setItem(key, raw);
-    } catch (err) {
-      console.warn('Task tracker storage is unavailable.');
     }
+    return false;
   }
 
   // Reads STORAGE_KEY and never writes it. An unknown version keeps persist false
@@ -370,13 +384,16 @@
     if (parsed.warning) {
       console.warn(parsed.warning);
     }
+    let backedUp = true;
     if (parsed.backup) {
-      writeCorruptBackup(store, raw, now);
+      backedUp = writeCorruptBackup(store, raw, now);
     }
     return {
       tasks: parsed.tasks,
-      persist: parsed.persist,
+      persist: parsed.persist && backedUp,
       available: true,
+      // The main key still holds data we could not copy. Do not replace it on edit.
+      keepStoredRaw: parsed.backup && !backedUp,
     };
   }
 
@@ -492,7 +509,9 @@
       tasks: loaded.tasks,
       currentFilter: 'all',
       // False for an unknown storage version until the user changes something.
+      // Also stays false when a corrupt payload could not be backed up.
       safeToSave: loaded.persist,
+      keepStoredRaw: loaded.keepStoredRaw === true,
     };
     const list = doc.getElementById('task-list');
     const empty = doc.getElementById('empty-state');
@@ -638,7 +657,9 @@
         return;
       }
       ignoreEmptyUntil = Date.now() + repeatSubmitWindowMs;
-      state.safeToSave = true;
+      if (!state.keepStoredRaw) {
+        state.safeToSave = true;
+      }
       persistTasks();
       render();
       if (typeof form.reset === 'function') {
