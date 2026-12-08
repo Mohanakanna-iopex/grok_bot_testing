@@ -356,6 +356,7 @@
         return false;
       }
     }
+    console.warn('Task tracker storage is unavailable.');
     return false;
   }
 
@@ -602,18 +603,44 @@
       notice.hidden = !visible;
     }
 
-    function persistTasks() {
-      if (!state.safeToSave) {
+    function copyStoredRaw() {
+      const store = storage || defaultStorage();
+      if (!store || typeof store.getItem !== 'function') {
+        return false;
+      }
+      let raw;
+      try {
+        raw = store.getItem(STORAGE_KEY);
+      } catch (err) {
+        console.warn('Task tracker storage is unavailable.');
+        return false;
+      }
+      if (raw == null || writeCorruptBackup(store, raw, settings.now)) {
+        state.keepStoredRaw = false;
+        state.safeToSave = true;
         return true;
+      }
+      return false;
+    }
+
+    function persistTasks() {
+      if (state.keepStoredRaw && !copyStoredRaw()) {
+        setStorageNotice(true);
+        return false;
+      }
+      if (!state.safeToSave) {
+        return false;
       }
       const saved = saveTasks(state.tasks, storage);
       if (!saved) {
         setStorageNotice(true);
+      } else {
+        setStorageNotice(false);
       }
       return saved;
     }
 
-    if (!loaded.available) {
+    if (!loaded.available || state.keepStoredRaw) {
       setStorageNotice(true);
     }
 

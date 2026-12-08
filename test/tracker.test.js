@@ -364,18 +364,112 @@ test('a failed corrupt backup is not overwritten on the next add', () => {
     assert.deepEqual(loaded.tasks, []);
     assert.equal(corruptKeys(store).length, 0);
     page = createPage({ storage: store, now: () => 1000 });
+    assert.equal(page.notice.hidden, false);
+    assert.equal(page.notice.textContent, "Tasks can't be saved in this browser.");
     page.title.value = 'File taxes';
     page.owner.value = 'Amir';
     page.due.value = '2026-04-01';
     page.submit();
+    page.title.value = 'Second task';
+    page.owner.value = 'Priya';
+    page.due.value = '2026-12-20';
+    page.submit();
   } finally {
     console.warn = original;
   }
-  assert.equal(page.list.children.length, 1);
-  assert.equal(findAll(page.list, 'task-title')[0].textContent, 'File taxes');
+  assert.equal(page.list.children.length, 2);
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['File taxes', 'Second task'],
+  );
+  assert.equal(page.notice.hidden, false);
   assert.equal(page.store.data[tracker.STORAGE_KEY], raw);
   assert.equal(corruptKeys(page.store).length, 0);
   assert.ok(warnings.includes('Task tracker storage is unavailable.'));
+
+  console.warn = () => {};
+  let reloaded;
+  try {
+    reloaded = createPage({ storage: store, now: () => 1000 });
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(reloaded.list.children.length, 0);
+  assert.equal(reloaded.empty.textContent, 'No tasks yet.');
+  assert.equal(reloaded.notice.hidden, false);
+  assert.equal(reloaded.store.data[tracker.STORAGE_KEY], raw);
+});
+
+test('a later add saves once the corrupt backup can be written', () => {
+  const raw = '{bad';
+  const store = memoryStorage({ [tracker.STORAGE_KEY]: raw });
+  const write = store.setItem.bind(store);
+  let blockBackup = true;
+  store.setItem = (key, value) => {
+    if (blockBackup && String(key).startsWith(tracker.STORAGE_KEY + '.corrupt-')) {
+      throw new Error('quota');
+    }
+    write(key, value);
+  };
+  const original = console.warn;
+  console.warn = () => {};
+  let page;
+  try {
+    page = createPage({ storage: store, now: () => 1000 });
+    assert.equal(page.notice.hidden, false);
+    page.title.value = 'File taxes';
+    page.owner.value = 'Amir';
+    page.due.value = '2026-04-01';
+    page.submit();
+    assert.equal(page.store.data[tracker.STORAGE_KEY], raw);
+    assert.equal(page.notice.hidden, false);
+
+    blockBackup = false;
+    page.title.value = 'Second task';
+    page.owner.value = 'Priya';
+    page.due.value = '2026-12-20';
+    page.submit();
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(page.notice.hidden, true);
+  assert.equal(page.store.data[tracker.STORAGE_KEY + '.corrupt-1000'], raw);
+  const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
+  assert.equal(saved.version, 1);
+  assert.deepEqual(saved.tasks.map((item) => item.title), ['File taxes', 'Second task']);
+
+  const reloaded = createPage({ storage: store });
+  assert.equal(reloaded.notice.hidden, true);
+  assert.deepEqual(
+    findAll(reloaded.list, 'task-title').map((node) => node.textContent),
+    ['File taxes', 'Second task'],
+  );
+});
+
+test('a full set of corrupt backup keys warns and shows the notice', () => {
+  const initial = { [tracker.STORAGE_KEY]: '{bad' };
+  initial[tracker.STORAGE_KEY + '.corrupt-1000'] = 'other-0';
+  for (let attempt = 1; attempt < 8; attempt += 1) {
+    initial[tracker.STORAGE_KEY + '.corrupt-1000-' + attempt] = 'other-' + attempt;
+  }
+  const store = memoryStorage(initial);
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (message) => warnings.push(message);
+  let page;
+  try {
+    const loaded = tracker.readStoredState(store, () => 1000);
+    assert.equal(loaded.persist, false);
+    assert.equal(loaded.keepStoredRaw, true);
+    page = createPage({ storage: store, now: () => 1000 });
+  } finally {
+    console.warn = original;
+  }
+  assert.ok(warnings.includes('Task tracker storage is unavailable.'));
+  assert.equal(page.notice.hidden, false);
+  assert.equal(page.notice.textContent, "Tasks can't be saved in this browser.");
+  assert.equal(page.store.data[tracker.STORAGE_KEY], '{bad');
+  assert.equal(corruptKeys(page.store).length, 8);
 });
 
 test('a corrupt backup stamp that is already taken gets a suffix', () => {
