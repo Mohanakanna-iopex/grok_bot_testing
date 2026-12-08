@@ -750,12 +750,9 @@
       if (!state.keepStoredRaw) {
         state.safeToSave = true;
       }
-      const saved = persistTasks();
+      persistTasks();
       render();
       focusDoneControl(id);
-      if (!saved) {
-        return;
-      }
     }
 
     if (list && typeof list.addEventListener === 'function') {
