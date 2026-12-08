@@ -4,19 +4,43 @@ import {
   emptyStateMessage,
   filterTasks,
   toggleDone,
+  type FieldErrors,
   type Task,
-} from './domain';
+} from '../../lib/domain';
 import {
-  STORAGE_KEY,
-  defaultStorage,
+  STORAGE_NOTICE,
+  STORAGE_RELOAD_NOTICE,
+  commitTasks,
   readStoredState,
-  saveTasks,
-  writeCorruptBackup,
   type NowFn,
+  type PendingBackup,
   type StorageLike,
-} from './storage';
+} from '../../lib/storage';
 
-export type DomNode = {
+export type MountListener = (event: MountEvent) => void;
+
+export type MountEventTarget = {
+  tagName?: string;
+  id?: string;
+  className?: string;
+  hidden?: boolean;
+  value?: string;
+  textContent?: string;
+  type?: string;
+  checked?: boolean;
+  children?: MountEventTarget[];
+  parentNode?: MountEventTarget | null;
+  getAttribute?: (name: string) => string | null;
+  focus?: () => void;
+};
+
+export type MountEvent = {
+  target?: MountEventTarget | null;
+  detail?: number;
+  preventDefault?: () => void;
+};
+
+export type MountChild = {
   tagName?: string;
   id?: string;
   className: string;
@@ -25,33 +49,46 @@ export type DomNode = {
   textContent: string;
   type?: string;
   checked?: boolean;
-  children?: DomNode[];
-  parentNode: DomNode | null;
-  firstChild?: DomNode | null;
+  children?: MountChild[];
+  parentNode: MountChild | null;
+  firstChild?: MountChild | null;
   noValidate?: boolean;
-  fragmentChildren?: DomNode[];
+  fragmentChildren?: MountChild[];
+  attributes?: Record<string, string>;
+  listeners?: Record<string, MountListener[]>;
   setAttribute?: (name: string, value: string) => void;
   removeAttribute?: (name: string) => void;
   getAttribute?: (name: string) => string | null;
-  addEventListener?: (type: string, listener: (event: DomEvent) => void) => void;
+  addEventListener?: (type: string, listener: MountListener) => void;
   focus?: () => void;
   reset?: () => void;
-  appendChild?: (child: DomNode) => DomNode;
-  removeChild?: (child: DomNode) => DomNode;
+  appendChild?: (child: MountChild | MountFragment) => MountChild;
+  removeChild?: (child: MountChild) => MountChild;
 };
 
-export type DomEvent = {
-  target?: DomNode | null;
-  detail?: number;
-  preventDefault?: () => void;
+export type MountElement = MountChild & {
+  children: MountChild[];
+  setAttribute: (name: string, value: string) => void;
+  removeAttribute: (name: string) => void;
+  getAttribute: (name: string) => string | null;
+  addEventListener: (type: string, listener: MountListener) => void;
+  focus: () => void;
+  reset: () => void;
+  appendChild: (child: MountChild | MountFragment) => MountChild;
+  removeChild: (child: MountChild) => MountChild;
+};
+
+export type MountFragment = {
+  fragmentChildren: MountChild[];
+  appendChild: (child: MountChild) => MountChild;
 };
 
 export type MountDocument = {
-  activeElement?: DomNode | null;
-  getElementById: (id: string) => DomNode | null;
-  createElement: (tag: string) => DomNode;
-  createTextNode: (text: string) => DomNode;
-  createDocumentFragment: () => DomNode;
+  activeElement: MountChild | { id?: string } | null;
+  getElementById: (id: string) => MountElement | null;
+  createElement: (tag: string) => MountElement;
+  createTextNode: (text: string) => MountChild;
+  createDocumentFragment: () => MountFragment;
 };
 
 export type MountOptions = {
@@ -64,7 +101,11 @@ type PageState = {
   currentFilter: string;
   safeToSave: boolean;
   keepStoredRaw: boolean;
+  pendingBackup: PendingBackup | null;
+  loadedRaw: string | null;
 };
+
+type NoticeMode = 'hidden' | 'unavailable' | 'reload';
 
 const FORM_FIELDS = [
   { key: 'title', inputId: 'task-title', errorId: 'task-title-error' },
@@ -72,7 +113,7 @@ const FORM_FIELDS = [
   { key: 'dueDate', inputId: 'task-due', errorId: 'task-due-error' },
 ] as const;
 
-function taskIdFromNode(node: DomNode | null | undefined): string {
+function taskIdFromNode(node: MountEventTarget | null | undefined): string {
   let current = node;
   while (current) {
     if (typeof current.getAttribute === 'function') {
@@ -86,7 +127,7 @@ function taskIdFromNode(node: DomNode | null | undefined): string {
   return '';
 }
 
-function controlFromNode(node: DomNode | null | undefined, action: string): DomNode | null {
+function controlFromNode(node: MountEventTarget | null | undefined, action: string): MountEventTarget | null {
   let current = node;
   while (current) {
     if (typeof current.getAttribute === 'function' && current.getAttribute('data-action') === action) {
@@ -97,7 +138,7 @@ function controlFromNode(node: DomNode | null | undefined, action: string): DomN
   return null;
 }
 
-function adjacentRowId(row: DomNode | null, direction: number): string {
+function adjacentRowId(row: MountChild | null, direction: number): string {
   if (!row || !row.parentNode || !row.parentNode.children) {
     return '';
   }
@@ -109,15 +150,15 @@ function adjacentRowId(row: DomNode | null, direction: number): string {
       break;
     }
   }
-  const neighbor = index < 0 ? null : siblings[index + direction];
+  const neighbor = index < 0 ? undefined : siblings[index + direction];
   if (!neighbor || typeof neighbor.getAttribute !== 'function') {
     return '';
   }
   return neighbor.getAttribute('data-id') || '';
 }
 
-function findByAction(root: DomNode | null, action: string): DomNode | null {
-  const stack: Array<DomNode | null | undefined> = [root];
+function findByAction(root: MountChild | null, action: string): MountChild | null {
+  const stack: Array<MountChild | null | undefined> = [root];
   while (stack.length > 0) {
     const node = stack.pop();
     if (!node) {
@@ -137,7 +178,7 @@ function findByAction(root: DomNode | null, action: string): DomNode | null {
   return null;
 }
 
-function rowById(list: DomNode | null, id: string): DomNode | null {
+function rowById(list: MountElement | null, id: string): MountChild | null {
   if (!list || !list.children) {
     return null;
   }
@@ -150,18 +191,18 @@ function rowById(list: DomNode | null, id: string): DomNode | null {
   return null;
 }
 
-function labeledValue(doc: MountDocument, parent: DomNode, label: string, className: string, value: string): void {
+function labeledValue(doc: MountDocument, parent: MountElement, label: string, className: string, value: string): void {
   const caption = doc.createElement('span');
   caption.className = 'visually-hidden';
   caption.textContent = label;
   const text = doc.createElement('span');
   text.className = className;
   text.textContent = value;
-  parent.appendChild?.(caption);
-  parent.appendChild?.(text);
+  parent.appendChild(caption);
+  parent.appendChild(text);
 }
 
-function createDoneControl(doc: MountDocument, task: Task): DomNode {
+function createDoneControl(doc: MountDocument, task: Task): MountElement {
   const label = doc.createElement('label');
   label.className = 'task-done';
 
@@ -169,8 +210,8 @@ function createDoneControl(doc: MountDocument, task: Task): DomNode {
   checkbox.className = 'task-done-input';
   checkbox.type = 'checkbox';
   checkbox.checked = task.done === true;
-  checkbox.setAttribute?.('type', 'checkbox');
-  checkbox.setAttribute?.('data-action', 'toggle-done');
+  checkbox.setAttribute('type', 'checkbox');
+  checkbox.setAttribute('data-action', 'toggle-done');
 
   const name = doc.createElement('span');
   name.className = 'task-done-name visually-hidden';
@@ -178,21 +219,21 @@ function createDoneControl(doc: MountDocument, task: Task): DomNode {
 
   const visible = doc.createElement('span');
   visible.className = 'task-done-text';
-  visible.setAttribute?.('aria-hidden', 'true');
+  visible.setAttribute('aria-hidden', 'true');
   visible.textContent = 'Done';
 
-  label.appendChild?.(checkbox);
-  label.appendChild?.(name);
-  label.appendChild?.(visible);
+  label.appendChild(checkbox);
+  label.appendChild(name);
+  label.appendChild(visible);
   return label;
 }
 
-function createDeleteControl(doc: MountDocument, task: Task): DomNode {
+function createDeleteControl(doc: MountDocument, task: Task): MountElement {
   const button = doc.createElement('button');
   button.className = 'task-delete';
   button.type = 'button';
-  button.setAttribute?.('type', 'button');
-  button.setAttribute?.('data-action', 'delete');
+  button.setAttribute('type', 'button');
+  button.setAttribute('data-action', 'delete');
 
   const name = doc.createElement('span');
   name.className = 'task-delete-name visually-hidden';
@@ -200,18 +241,18 @@ function createDeleteControl(doc: MountDocument, task: Task): DomNode {
 
   const visible = doc.createElement('span');
   visible.className = 'task-delete-text';
-  visible.setAttribute?.('aria-hidden', 'true');
+  visible.setAttribute('aria-hidden', 'true');
   visible.textContent = 'Delete';
 
-  button.appendChild?.(name);
-  button.appendChild?.(visible);
+  button.appendChild(name);
+  button.appendChild(visible);
   return button;
 }
 
-function createTaskRow(doc: MountDocument, task: Task): DomNode {
+function createTaskRow(doc: MountDocument, task: Task): MountElement {
   const item = doc.createElement('li');
   item.className = task.done ? 'task is-done' : 'task';
-  item.setAttribute?.('data-id', task.id);
+  item.setAttribute('data-id', task.id);
 
   const body = doc.createElement('div');
   body.className = 'task-body';
@@ -223,20 +264,19 @@ function createTaskRow(doc: MountDocument, task: Task): DomNode {
   const meta = doc.createElement('p');
   meta.className = 'task-meta';
   labeledValue(doc, meta, 'Owner ', 'task-owner', task.owner);
-  meta.appendChild?.(doc.createTextNode(' · '));
+  meta.appendChild(doc.createTextNode(' · '));
   labeledValue(doc, meta, 'Due ', 'task-due', task.dueDate);
 
-  body.appendChild?.(title);
-  body.appendChild?.(meta);
-  item.appendChild?.(createDoneControl(doc, task));
-  item.appendChild?.(body);
-  item.appendChild?.(createDeleteControl(doc, task));
+  body.appendChild(title);
+  body.appendChild(meta);
+  item.appendChild(createDoneControl(doc, task));
+  item.appendChild(body);
+  item.appendChild(createDeleteControl(doc, task));
   return item;
 }
 
-// Imperative page controller ported from v0.1.0 so the existing cases keep their
-// contracts. React components replace this in a later PR. It is not mounted by
-// the Next.js page.
+// Test harness for the ported v0.1.0 cases. The Next.js page does not mount it.
+// Methods are called directly so a missing DOM method fails instead of being skipped.
 export function mount(doc: MountDocument, options?: MountOptions): void {
   const settings = options && typeof options === 'object' ? options : {};
   const storage = settings.storage;
@@ -245,7 +285,9 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
     tasks: loaded.tasks,
     currentFilter: 'all',
     safeToSave: loaded.persist,
-    keepStoredRaw: loaded.keepStoredRaw === true,
+    keepStoredRaw: loaded.keepStoredRaw,
+    pendingBackup: loaded.pendingBackup,
+    loadedRaw: loaded.loadedRaw,
   };
   const list = doc.getElementById('task-list');
   const empty = doc.getElementById('empty-state');
@@ -260,8 +302,10 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
     empty.hidden = message === '';
     empty.textContent = message;
 
-    while (list.firstChild && list.removeChild) {
-      list.removeChild(list.firstChild);
+    let child = list.firstChild;
+    while (child) {
+      list.removeChild(child);
+      child = list.firstChild;
     }
 
     const visible = filterTasks(state.tasks, state.currentFilter);
@@ -269,13 +313,13 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
     for (let i = 0; i < visible.length; i += 1) {
       const row = visible[i];
       if (row) {
-        fragment.appendChild?.(createTaskRow(doc, row));
+        fragment.appendChild(createTaskRow(doc, row));
       }
     }
-    list.appendChild?.(fragment);
+    list.appendChild(fragment);
   }
 
-  function showErrors(errors: Partial<Record<(typeof FORM_FIELDS)[number]['key'], string>>): void {
+  function showErrors(errors: FieldErrors): void {
     let focusId = '';
     for (let i = 0; i < FORM_FIELDS.length; i += 1) {
       const field = FORM_FIELDS[i];
@@ -287,9 +331,9 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
       const error = doc.getElementById(field.errorId);
       if (input) {
         if (message) {
-          input.setAttribute?.('aria-invalid', 'true');
+          input.setAttribute('aria-invalid', 'true');
         } else {
-          input.removeAttribute?.('aria-invalid');
+          input.removeAttribute('aria-invalid');
         }
       }
       if (error) {
@@ -304,7 +348,7 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
       return;
     }
     const target = doc.getElementById(focusId);
-    if (target && typeof target.focus === 'function') {
+    if (target) {
       target.focus();
     }
   }
@@ -333,64 +377,62 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
     return input && typeof input.value === 'string' ? input.value : '';
   }
 
-  function setStorageNotice(visible: boolean): void {
+  function setStorageNotice(mode: NoticeMode): void {
     const notice = doc.getElementById('storage-notice');
     if (!notice) {
       return;
     }
-    notice.hidden = !visible;
+    if (mode === 'hidden') {
+      notice.hidden = true;
+      return;
+    }
+    notice.hidden = false;
+    notice.textContent = mode === 'reload' ? STORAGE_RELOAD_NOTICE : STORAGE_NOTICE;
   }
 
-  function copyStoredRaw(): boolean {
-    const store = storage || defaultStorage();
-    if (!store || typeof store.getItem !== 'function') {
-      return false;
-    }
-    let raw: string | null;
-    try {
-      raw = store.getItem(STORAGE_KEY);
-    } catch {
-      console.warn('Task tracker storage is unavailable.');
-      return false;
-    }
-    if (raw == null || writeCorruptBackup(store, raw, settings.now)) {
-      state.keepStoredRaw = false;
-      state.safeToSave = true;
+  function persistTasks(): boolean {
+    const outcome = commitTasks(
+      state.tasks,
+      storage,
+      {
+        keepStoredRaw: state.keepStoredRaw,
+        pendingBackup: state.pendingBackup,
+        loadedRaw: state.loadedRaw,
+        safeToSave: state.safeToSave,
+      },
+      settings.now,
+    );
+    state.keepStoredRaw = outcome.keepStoredRaw;
+    state.pendingBackup = outcome.pendingBackup;
+    state.loadedRaw = outcome.loadedRaw;
+    state.safeToSave = outcome.safeToSave;
+    if (outcome.saved) {
+      setStorageNotice('hidden');
       return true;
+    }
+    if (outcome.conflict) {
+      setStorageNotice('reload');
+      return false;
+    }
+    if (!outcome.available || outcome.keepStoredRaw || outcome.attemptedSave) {
+      setStorageNotice('unavailable');
     }
     return false;
   }
 
-  function persistTasks(): boolean {
-    if (state.keepStoredRaw && !copyStoredRaw()) {
-      setStorageNotice(true);
-      return false;
-    }
-    if (!state.safeToSave) {
-      return false;
-    }
-    const saved = saveTasks(state.tasks, storage);
-    if (!saved) {
-      setStorageNotice(true);
-    } else {
-      setStorageNotice(false);
-    }
-    return saved;
-  }
-
   if (!loaded.available || state.keepStoredRaw) {
-    setStorageNotice(true);
+    setStorageNotice('unavailable');
   }
 
   function focusTitle(): void {
     const titleInput = doc.getElementById('task-title');
-    if (titleInput && typeof titleInput.focus === 'function') {
+    if (titleInput) {
       titleInput.focus();
     }
   }
 
   function focusDoneControl(id: string): void {
-    const row = rowById(list, id);
+    const row = list ? rowById(list, id) : null;
     const control = row ? findByAction(row, 'toggle-done') : null;
     if (control && typeof control.focus === 'function') {
       control.focus();
@@ -398,7 +440,7 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
   }
 
   function focusDeleteControl(id: string): boolean {
-    if (!id) {
+    if (!id || !list) {
       return false;
     }
     const row = rowById(list, id);
@@ -420,7 +462,7 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
     focusTitle();
   }
 
-  function onTaskListChange(event: DomEvent): void {
+  function onTaskListChange(event: MountEvent): void {
     const target = event && event.target;
     if (!target || typeof target.getAttribute !== 'function' || target.getAttribute('data-action') !== 'toggle-done') {
       return;
@@ -430,11 +472,13 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
       return;
     }
     const done = target.checked === true;
-    if (!toggleDone(state.tasks, id, done)) {
+    const toggled = toggleDone(state.tasks, id, done);
+    if (!toggled.changed) {
       render();
       focusDoneControl(id);
       return;
     }
+    state.tasks = toggled.tasks;
     if (!state.keepStoredRaw) {
       state.safeToSave = true;
     }
@@ -443,7 +487,7 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
     focusDoneControl(id);
   }
 
-  function onTaskListClick(event: DomEvent): void {
+  function onTaskListClick(event: MountEvent): void {
     if (event && event.detail !== undefined && event.detail > 1) {
       return;
     }
@@ -455,16 +499,18 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
     if (!id) {
       return;
     }
-    const row = rowById(list, id);
+    const row = list ? rowById(list, id) : null;
     const nextId = adjacentRowId(row, 1);
     const previousId = adjacentRowId(row, -1);
-    if (!deleteTask(state.tasks, id)) {
+    const removed = deleteTask(state.tasks, id);
+    if (!removed.removed) {
       render();
       if (!focusDeleteControl(id)) {
         focusTitle();
       }
       return;
     }
+    state.tasks = removed.tasks;
     if (!state.keepStoredRaw) {
       state.safeToSave = true;
     }
@@ -474,14 +520,14 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
     focusAfterDelete(nextId, previousId);
   }
 
-  if (list && typeof list.addEventListener === 'function') {
+  if (list) {
     list.addEventListener('change', onTaskListChange);
     list.addEventListener('click', onTaskListClick);
   }
 
   render();
 
-  if (!form || typeof form.addEventListener !== 'function') {
+  if (!form) {
     return;
   }
 
@@ -490,7 +536,7 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
   let ignoreEmptyUntil = 0;
 
   form.addEventListener('submit', (event) => {
-    if (!event.preventDefault) {
+    if (typeof event.preventDefault !== 'function') {
       throw new TypeError('preventDefault is not a function');
     }
     event.preventDefault();
@@ -511,15 +557,14 @@ export function mount(doc: MountDocument, options?: MountOptions): void {
       announce('');
       return;
     }
+    state.tasks = result.tasks;
     ignoreEmptyUntil = Date.now() + repeatSubmitWindowMs;
     if (!state.keepStoredRaw) {
       state.safeToSave = true;
     }
     persistTasks();
     render();
-    if (typeof form.reset === 'function') {
-      form.reset();
-    }
+    form.reset();
     announce(result.announcement);
     focusTitle();
   });

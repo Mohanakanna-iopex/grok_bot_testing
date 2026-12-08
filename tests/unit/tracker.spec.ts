@@ -1,6 +1,4 @@
-// Port of test/tracker.test.js. The fake document stays untyped so the
-// assertions match the v0.1.0 cases line for line.
-// @ts-nocheck
+// Port of test/tracker.test.js. Assertions keep the v0.1.0 cases.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,8 +16,9 @@ import {
   todayLocalISO,
   toggleDone,
   validateTaskInput,
+  type Task,
 } from '../../lib/domain';
-import { mount } from '../../lib/mount';
+import type { StorageLike } from '../../lib/storage';
 import {
   STORAGE_KEY,
   corruptBackupKey,
@@ -28,6 +27,14 @@ import {
   readStoredState,
   saveTasks,
 } from '../../lib/storage';
+import {
+  mount,
+  type MountChild,
+  type MountDocument,
+  type MountElement,
+  type MountEvent,
+  type MountListener,
+} from '../support/mount';
 
 const tracker = {
   STORAGE_KEY,
@@ -54,10 +61,10 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
 const appSource = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 
-function readSourceTree(dir) {
+function readSourceTree(dir: string) {
   const full = path.join(root, dir);
-  const parts = [];
-  const walk = (current) => {
+  const parts: string[] = [];
+  const walk = (current: string) => {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const child = path.join(current, entry.name);
       if (entry.isDirectory()) {
@@ -73,11 +80,13 @@ function readSourceTree(dir) {
 
 const nextSource = [
   readSourceTree('app'),
+  readSourceTree('components'),
+  readSourceTree('hooks'),
   readSourceTree('lib'),
   fs.readFileSync(path.join(root, 'next.config.ts'), 'utf8'),
 ].join('\n');
 
-function task(overrides) {
+function task(overrides: Partial<Task> = {}): Task {
   return Object.assign(
     {
       id: 't1',
@@ -91,7 +100,16 @@ function task(overrides) {
   );
 }
 
-function memoryStorage(initial) {
+type MemoryStore = StorageLike & {
+  data: Record<string, string>;
+  length: number;
+  key: (index: number) => string | null;
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+};
+
+function memoryStorage(initial?: Record<string, string>): MemoryStore {
   const data = Object.assign({}, initial);
   return {
     data,
@@ -184,10 +202,10 @@ test('filterTasks keeps insertion order and treats unknown filters as all', () =
     task({ id: 'b', done: true }),
     task({ id: 'c', done: false }),
   ];
-  assert.deepEqual(tracker.filterTasks(tasks, 'all').map((item) => item.id), ['a', 'b', 'c']);
-  assert.deepEqual(tracker.filterTasks(tasks, 'open').map((item) => item.id), ['a', 'c']);
-  assert.deepEqual(tracker.filterTasks(tasks, 'done').map((item) => item.id), ['b']);
-  assert.deepEqual(tracker.filterTasks(tasks, 'nope').map((item) => item.id), ['a', 'b', 'c']);
+  assert.deepEqual(tracker.filterTasks(tasks, 'all').map((item: Task) => item.id), ['a', 'b', 'c']);
+  assert.deepEqual(tracker.filterTasks(tasks, 'open').map((item: Task) => item.id), ['a', 'c']);
+  assert.deepEqual(tracker.filterTasks(tasks, 'done').map((item: Task) => item.id), ['b']);
+  assert.deepEqual(tracker.filterTasks(tasks, 'nope').map((item: Task) => item.id), ['a', 'b', 'c']);
   assert.notEqual(tracker.filterTasks(tasks, 'all'), tasks);
 });
 
@@ -231,35 +249,57 @@ test('validateTaskInput rejects non-string title, owner, and due date', () => {
 });
 
 test('createTask and addTask append a trimmed open task or leave the list unchanged', () => {
-  const tasks = [];
+  const tasks: Task[] = [];
   const created = tracker.addTask(tasks, { title: '  File taxes  ', owner: '  Amir  ', dueDate: '2026-04-01' }, {
     id: 'fixed-id',
     now: 1796705976238,
   });
-  assert.equal(created.title, 'File taxes');
-  assert.equal(created.owner, 'Amir');
-  assert.equal(created.dueDate, '2026-04-01');
-  assert.equal(created.done, false);
-  assert.equal(created.id, 'fixed-id');
-  assert.equal(created.createdAt, 1796705976238);
-  assert.equal(tasks.length, 1);
-  assert.equal(tasks[0], created);
+  assert.ok(created.task);
+  assert.equal(created.task.title, 'File taxes');
+  assert.equal(created.task.owner, 'Amir');
+  assert.equal(created.task.dueDate, '2026-04-01');
+  assert.equal(created.task.done, false);
+  assert.equal(created.task.id, 'fixed-id');
+  assert.equal(created.task.createdAt, 1796705976238);
+  assert.equal(tasks.length, 0);
+  assert.equal(created.tasks.length, 1);
+  assert.equal(created.tasks[0], created.task);
+  assert.notEqual(created.tasks, tasks);
 
-  const rejected = tracker.addTask(tasks, { title: '   ', owner: 'Amir', dueDate: '2026-04-01' });
-  assert.equal(rejected, null);
-  assert.equal(tasks.length, 1);
+  const rejected = tracker.addTask(created.tasks, { title: '   ', owner: 'Amir', dueDate: '2026-04-01' });
+  assert.equal(rejected.task, null);
+  assert.equal(rejected.tasks.length, 1);
+  assert.equal(created.tasks.length, 1);
+  assert.equal(created.tasks[0].title, 'File taxes');
 });
 
 test('toggleDone flips or sets done, and deleteTask removes by id', () => {
   const tasks = [task({ id: 'a' }), task({ id: 'b', done: true })];
-  assert.equal(tracker.toggleDone(tasks, 'missing', true), false);
-  assert.equal(tracker.toggleDone(tasks, 'a', true), true);
-  assert.equal(tasks[0].done, true);
-  assert.equal(tracker.toggleDone(tasks, 'a'), true);
+  const missing = tracker.toggleDone(tasks, 'missing', true);
+  assert.equal(missing.changed, false);
   assert.equal(tasks[0].done, false);
-  assert.equal(tracker.deleteTask(tasks, 'missing'), false);
-  assert.equal(tracker.deleteTask(tasks, 'a'), true);
-  assert.deepEqual(tasks.map((item) => item.id), ['b']);
+  assert.equal(missing.tasks[0], tasks[0]);
+
+  const marked = tracker.toggleDone(tasks, 'a', true);
+  assert.equal(marked.changed, true);
+  assert.equal(marked.tasks[0].done, true);
+  assert.notEqual(marked.tasks[0], tasks[0]);
+  assert.equal(marked.tasks[1], tasks[1]);
+  assert.equal(tasks[0].done, false);
+
+  const reopened = tracker.toggleDone(marked.tasks, 'a');
+  assert.equal(reopened.changed, true);
+  assert.equal(reopened.tasks[0].done, false);
+
+  const stillThere = tracker.deleteTask(reopened.tasks, 'missing');
+  assert.equal(stillThere.removed, false);
+  assert.deepEqual(stillThere.tasks.map((item: Task) => item.id), ['a', 'b']);
+
+  const removed = tracker.deleteTask(reopened.tasks, 'a');
+  assert.equal(removed.removed, true);
+  assert.deepEqual(removed.tasks.map((item: Task) => item.id), ['b']);
+  assert.equal(removed.tasks[0], reopened.tasks[1]);
+  assert.deepEqual(reopened.tasks.map((item: Task) => item.id), ['a', 'b']);
 });
 
 test('deleteTask removes by id, ignores an unknown id, and keeps insertion order', () => {
@@ -268,31 +308,38 @@ test('deleteTask removes by id, ignores an unknown id, and keeps insertion order
   const third = task({ id: 'c', title: 'Third', createdAt: 3 });
   const tasks = [first, second, third];
 
-  assert.equal(tracker.deleteTask(tasks, 'missing'), false);
-  assert.deepEqual(tasks.map((item) => item.id), ['a', 'b', 'c']);
-  assert.equal(tasks[0], first);
-  assert.equal(tasks[1], second);
-  assert.equal(tasks[2], third);
+  const missing = tracker.deleteTask(tasks, 'missing');
+  assert.equal(missing.removed, false);
+  assert.deepEqual(tasks.map((item: Task) => item.id), ['a', 'b', 'c']);
+  assert.deepEqual(missing.tasks.map((item: Task) => item.id), ['a', 'b', 'c']);
+  assert.equal(missing.tasks[0], first);
+  assert.equal(missing.tasks[1], second);
+  assert.equal(missing.tasks[2], third);
 
-  assert.equal(tracker.deleteTask(tasks, 'b'), true);
-  assert.deepEqual(tasks.map((item) => item.id), ['a', 'c']);
-  assert.equal(tasks[0], first);
-  assert.equal(tasks[1], third);
+  const removedMiddle = tracker.deleteTask(tasks, 'b');
+  assert.equal(removedMiddle.removed, true);
+  assert.deepEqual(removedMiddle.tasks.map((item: Task) => item.id), ['a', 'c']);
+  assert.equal(removedMiddle.tasks[0], first);
+  assert.equal(removedMiddle.tasks[1], third);
   assert.equal(first.title, 'First');
   assert.equal(third.title, 'Third');
   assert.equal(first.createdAt, 1);
   assert.equal(third.createdAt, 3);
+  assert.deepEqual(tasks.map((item: Task) => item.id), ['a', 'b', 'c']);
 
-  assert.equal(tracker.deleteTask(tasks, 'b'), false);
-  assert.deepEqual(tasks.map((item) => item.id), ['a', 'c']);
+  const again = tracker.deleteTask(removedMiddle.tasks, 'b');
+  assert.equal(again.removed, false);
+  assert.deepEqual(again.tasks.map((item: Task) => item.id), ['a', 'c']);
 
-  assert.equal(tracker.deleteTask(tasks, 'c'), true);
-  assert.deepEqual(tasks.map((item) => item.id), ['a']);
-  assert.equal(tracker.deleteTask(tasks, 'a'), true);
-  assert.deepEqual(tasks, []);
-  assert.equal(tracker.deleteTask(tasks, 'a'), false);
-  assert.equal(tracker.deleteTask(null, 'a'), false);
-  assert.equal(tracker.deleteTask(undefined, 'c'), false);
+  const removedLast = tracker.deleteTask(removedMiddle.tasks, 'c');
+  assert.equal(removedLast.removed, true);
+  assert.deepEqual(removedLast.tasks.map((item: Task) => item.id), ['a']);
+  const removedFirst = tracker.deleteTask(removedLast.tasks, 'a');
+  assert.equal(removedFirst.removed, true);
+  assert.deepEqual(removedFirst.tasks, []);
+  assert.equal(tracker.deleteTask(removedFirst.tasks, 'a').removed, false);
+  assert.equal(tracker.deleteTask(null, 'a').removed, false);
+  assert.equal(tracker.deleteTask(undefined, 'c').removed, false);
 });
 
 test('empty state copy follows the active filter', () => {
@@ -316,11 +363,12 @@ test('storage round-trips the versioned envelope', () => {
 });
 
 test('loadTasks returns an empty list when storage is missing or blocked', () => {
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
-  const previous = global.localStorage;
-  delete global.localStorage;
+  const globalRecord = globalThis as { localStorage?: Storage };
+  const previous = globalRecord.localStorage;
+  delete globalRecord.localStorage;
   try {
     assert.deepEqual(tracker.loadTasks(memoryStorage()), []);
     assert.deepEqual(tracker.loadTasks({ getItem() { throw new Error('blocked'); } }), []);
@@ -332,15 +380,15 @@ test('loadTasks returns an empty list when storage is missing or blocked', () =>
   } finally {
     console.warn = original;
     if (previous === undefined) {
-      delete global.localStorage;
+      delete globalRecord.localStorage;
     } else {
-      global.localStorage = previous;
+      globalRecord.localStorage = previous;
     }
   }
   assert.ok(warnings.length >= 4);
 });
 
-function corruptKeys(store) {
+function corruptKeys(store: MemoryStore) {
   return Object.keys(store.data).filter((key) => key.startsWith(tracker.STORAGE_KEY + '.corrupt-'));
 }
 
@@ -351,7 +399,7 @@ test('corruptBackupKey builds the timestamped backup id', () => {
 
 test('corrupt storage is backed up once and invalid tasks are dropped', () => {
   const store = memoryStorage({ [tracker.STORAGE_KEY]: '{bad' });
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
   let loaded;
@@ -400,32 +448,43 @@ test('corrupt storage is backed up once and invalid tasks are dropped', () => {
       task({ id: 'max', title: 'u'.repeat(200), owner: 'v'.repeat(100) }),
     ],
   }));
-  assert.deepEqual(mixed.tasks.map((item) => item.id), ['t1', 'kept', 'max']);
-  assert.equal(mixed.tasks[1].title, 'Trimmed title');
-  assert.equal(mixed.tasks[1].owner, 'Trimmed owner');
-  assert.equal(mixed.tasks[2].title.length, 200);
+  assert.deepEqual(mixed.tasks.map((item: Task) => item.id), ['t1', 'long', 'wide', 'kept', 'max']);
+  assert.equal(mixed.tasks[1].title, 't'.repeat(200));
+  assert.equal(mixed.tasks[1].title.length, 200);
+  assert.equal(mixed.tasks[2].owner, 'o'.repeat(100));
   assert.equal(mixed.tasks[2].owner.length, 100);
+  assert.equal(mixed.tasks[3].title, 'Trimmed title');
+  assert.equal(mixed.tasks[3].owner, 'Trimmed owner');
+  assert.equal(mixed.tasks[4].title.length, 200);
+  assert.equal(mixed.tasks[4].owner.length, 100);
+  assert.equal(mixed.truncated, 2);
+  assert.equal(mixed.dropped, 4);
+  assert.equal(mixed.pendingKind, 'dropped');
   assert.equal(mixed.backup, false);
   assert.match(mixed.warning, /invalid/i);
+  assert.match(mixed.warning, /Truncated 2 task tracker entries/);
 });
 
 test('repeated corrupt loads stay within a tight quota', () => {
   const raw = '{bad'.padEnd(1500000, 'x');
   const limit = 5000000;
-  const data = { [tracker.STORAGE_KEY]: raw };
-  const store = {
+  const data: Record<string, string> = { [tracker.STORAGE_KEY]: raw };
+  const store: MemoryStore = {
     data,
     get length() {
       return Object.keys(data).length;
     },
-    key(index) {
+    key(index: number) {
       const keys = Object.keys(data);
       return index >= 0 && index < keys.length ? keys[index] : null;
     },
-    getItem(key) {
+    getItem(key: string) {
       return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
     },
-    setItem(key, value) {
+    removeItem(key: string) {
+      delete data[key];
+    },
+    setItem(key: string, value: string) {
       const next = String(value);
       const used = Object.keys(data).reduce((sum, name) => {
         if (name === key) {
@@ -439,7 +498,7 @@ test('repeated corrupt loads stay within a tight quota', () => {
       data[key] = next;
     },
   };
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
   try {
@@ -466,10 +525,10 @@ test('a failed corrupt backup is not overwritten on the next add', () => {
     }
     write(key, value);
   };
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
-  let page;
+  let page!: Page;
   try {
     const loaded = tracker.readStoredState(store, () => 1000);
     assert.equal(loaded.persist, false);
@@ -526,7 +585,7 @@ test('a later add saves once the corrupt backup can be written', () => {
   };
   const original = console.warn;
   console.warn = () => {};
-  let page;
+  let page!: Page;
   try {
     page = createPage({ storage: store, now: () => 1000 });
     assert.equal(page.notice.hidden, false);
@@ -549,7 +608,7 @@ test('a later add saves once the corrupt backup can be written', () => {
   assert.equal(page.store.data[tracker.STORAGE_KEY + '.corrupt-1000'], raw);
   const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
   assert.equal(saved.version, 1);
-  assert.deepEqual(saved.tasks.map((item) => item.title), ['File taxes', 'Second task']);
+  assert.deepEqual(saved.tasks.map((item: Task) => item.title), ['File taxes', 'Second task']);
 
   const reloaded = createPage({ storage: store });
   assert.equal(reloaded.notice.hidden, true);
@@ -566,10 +625,10 @@ test('a full set of corrupt backup keys warns and shows the notice', () => {
     initial[tracker.STORAGE_KEY + '.corrupt-1000-' + attempt] = 'other-' + attempt;
   }
   const store = memoryStorage(initial);
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
-  let page;
+  let page!: Page;
   try {
     const loaded = tracker.readStoredState(store, () => 1000);
     assert.equal(loaded.persist, false);
@@ -613,7 +672,7 @@ test('an unknown storage version is not overwritten on load', () => {
   assert.equal(parsed.backup, false);
   assert.deepEqual(parsed.tasks, []);
 
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
   let state;
@@ -645,7 +704,7 @@ test('the add form keeps required fields and lets script validation run', () => 
 });
 
 test('applyAddSubmission appends a trimmed task or reports the first invalid field', () => {
-  const tasks = [];
+  const tasks: Task[] = [];
   const created = tracker.applyAddSubmission(tasks, {
     title: '  File taxes  ',
     owner: '  Amir  ',
@@ -654,13 +713,16 @@ test('applyAddSubmission appends a trimmed task or reports the first invalid fie
   assert.equal(created.ok, true);
   assert.equal(created.announcement, 'Task added');
   assert.equal(created.focus, 'title');
+  assert.ok(created.task);
   assert.equal(created.task.title, 'File taxes');
   assert.equal(created.task.owner, 'Amir');
   assert.equal(created.task.dueDate, '2020-01-01');
   assert.equal(created.task.done, false);
-  assert.equal(tasks.length, 1);
+  assert.equal(tasks.length, 0);
+  assert.equal(created.tasks.length, 1);
+  assert.equal(created.tasks[0], created.task);
 
-  const missingOwner = tracker.applyAddSubmission(tasks, {
+  const missingOwner = tracker.applyAddSubmission(created.tasks, {
     title: 'File taxes',
     owner: '   ',
     dueDate: '',
@@ -670,17 +732,20 @@ test('applyAddSubmission appends a trimmed task or reports the first invalid fie
   assert.equal(missingOwner.focus, 'owner');
   assert.equal(missingOwner.errors.owner, 'Enter an owner.');
   assert.equal(missingOwner.errors.dueDate, 'Choose a due date.');
-  assert.equal(tasks.length, 1);
+  assert.equal(missingOwner.tasks.length, 1);
+  assert.equal(created.tasks.length, 1);
+  assert.equal(created.tasks[0].title, 'File taxes');
 
-  const missingTitle = tracker.applyAddSubmission(tasks, {
+  const missingTitle = tracker.applyAddSubmission(created.tasks, {
     title: '',
     owner: '',
     dueDate: '2026-12-15',
   });
   assert.equal(missingTitle.focus, 'title');
-  assert.equal(tasks.length, 1);
+  assert.equal(missingTitle.tasks.length, 1);
+  assert.equal(created.tasks.length, 1);
 
-  const missingDate = tracker.applyAddSubmission(tasks, {
+  const missingDate = tracker.applyAddSubmission(created.tasks, {
     title: 'File taxes',
     owner: 'Amir',
     dueDate: '2026-02-31',
@@ -688,35 +753,58 @@ test('applyAddSubmission appends a trimmed task or reports the first invalid fie
   assert.equal(missingDate.focus, 'dueDate');
   assert.equal(missingDate.errors.dueDate, 'Choose a due date.');
 
-  const longTitle = tracker.applyAddSubmission(tasks, {
+  const longTitle = tracker.applyAddSubmission(created.tasks, {
     title: 'x'.repeat(201),
     owner: 'Amir',
     dueDate: '2026-12-15',
   });
   assert.equal(longTitle.errors.title, 'Title must be 200 characters or fewer.');
-  assert.equal(tasks.length, 1);
+  assert.equal(longTitle.tasks.length, 1);
+  assert.equal(created.tasks.length, 1);
 });
 
-function createPage(options) {
-  const settings = options || {};
-  const ids = new Map();
+type Page = {
+  doc: MountDocument;
+  form: MountElement;
+  title: MountElement;
+  owner: MountElement;
+  due: MountElement;
+  titleError: MountElement;
+  ownerError: MountElement;
+  dueError: MountElement;
+  list: MountElement;
+  empty: MountElement;
+  status: MountElement;
+  notice: MountElement;
+  store: MemoryStore;
+  submit: () => { defaultPrevented: boolean };
+};
 
-  function appendChild(child) {
-    if (child && Array.isArray(child.fragmentChildren)) {
-      while (child.fragmentChildren.length > 0) {
-        appendChild.call(this, child.fragmentChildren.shift());
+function createPage(options?: { storage?: StorageLike | null; now?: () => number }): Page {
+  const settings = options || {};
+  const ids = new Map<string, MountElement>();
+
+  function appendChild(this: MountElement, child: MountChild | { fragmentChildren: MountChild[] }): MountChild {
+    const fragment = child as { fragmentChildren?: MountChild[] };
+    if (Array.isArray(fragment.fragmentChildren)) {
+      const pending = fragment.fragmentChildren;
+      let next = pending.shift();
+      while (next) {
+        appendChild.call(this, next);
+        next = pending.shift();
       }
-      return child;
+      return { className: '', hidden: false, textContent: '', parentNode: null };
     }
-    if (child.parentNode) {
-      child.parentNode.removeChild(child);
+    const node = child as MountChild;
+    if (node.parentNode && node.parentNode.removeChild) {
+      node.parentNode.removeChild(node);
     }
-    child.parentNode = this;
-    this.children.push(child);
-    return child;
+    node.parentNode = this;
+    this.children.push(node);
+    return node;
   }
 
-  function removeChild(child) {
+  function removeChild(this: MountElement, child: MountChild): MountChild {
     const index = this.children.indexOf(child);
     if (index === -1) {
       throw new Error('child not found');
@@ -726,45 +814,49 @@ function createPage(options) {
     return child;
   }
 
-  function make(tag) {
-    const node = {
+  function make(tag: string): MountElement {
+    const node: MountElement = {
       tagName: String(tag).toUpperCase(),
       id: '',
       className: '',
       hidden: false,
       value: '',
       textContent: '',
-      children: [],
+      children: [] as MountChild[],
       parentNode: null,
-      attributes: {},
-      listeners: {},
+      attributes: {} as Record<string, string>,
+      listeners: {} as Record<string, MountListener[]>,
       noValidate: false,
       appendChild,
       removeChild,
-      setAttribute(name, value) {
-        this.attributes[name] = String(value);
+      setAttribute(name: string, value: string) {
+        node.attributes = node.attributes || {};
+        node.attributes[name] = String(value);
       },
-      removeAttribute(name) {
-        delete this.attributes[name];
-      },
-      getAttribute(name) {
-        return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null;
-      },
-      addEventListener(type, fn) {
-        if (!this.listeners[type]) {
-          this.listeners[type] = [];
+      removeAttribute(name: string) {
+        if (node.attributes) {
+          delete node.attributes[name];
         }
-        this.listeners[type].push(fn);
+      },
+      getAttribute(name: string) {
+        const attributes = node.attributes || {};
+        return Object.prototype.hasOwnProperty.call(attributes, name) ? attributes[name] : null;
+      },
+      addEventListener(type: string, fn: MountListener) {
+        node.listeners = node.listeners || {};
+        const bucket = node.listeners[type] || [];
+        bucket.push(fn);
+        node.listeners[type] = bucket;
       },
       focus() {
         doc.activeElement = this;
       },
       reset() {
-        const walk = (current) => {
+        const walk = (current: MountChild) => {
           if (current.tagName === 'INPUT') {
             current.value = '';
           }
-          current.children.forEach(walk);
+          (current.children || []).forEach(walk);
         };
         walk(this);
       },
@@ -777,13 +869,13 @@ function createPage(options) {
     return node;
   }
 
-  function register(node, id) {
+  function register(node: MountElement, id: string) {
     node.id = id;
     ids.set(id, node);
     return node;
   }
 
-  const doc = {
+  const doc: MountDocument = {
     activeElement: null,
     getElementById(id) {
       return ids.get(id) || null;
@@ -791,10 +883,11 @@ function createPage(options) {
     createElement(tag) {
       return make(tag);
     },
-    createTextNode(text) {
+    createTextNode(text: string): MountChild {
       return {
         textContent: String(text),
         className: '',
+        hidden: false,
         children: [],
         parentNode: null,
         tagName: '#text',
@@ -834,7 +927,7 @@ function createPage(options) {
   const notice = register(make('p'), 'storage-notice');
   notice.hidden = true;
   notice.textContent = "Tasks can't be saved in this browser.";
-  const store = settings.storage || memoryStorage();
+  const store = (settings.storage || memoryStorage()) as MemoryStore;
 
   function submit() {
     const event = {
@@ -843,7 +936,7 @@ function createPage(options) {
         this.defaultPrevented = true;
       },
     };
-    for (const fn of form.listeners.submit || []) {
+    for (const fn of (form.listeners && form.listeners.submit) || []) {
       fn(event);
     }
     return event;
@@ -868,13 +961,13 @@ function createPage(options) {
   };
 }
 
-function findAll(node, className, acc) {
+function findAll(node: MountChild | null | undefined, className: string, acc?: MountElement[]): MountElement[] {
   const found = acc || [];
   if (!node) {
     return found;
   }
   if (typeof node.className === 'string' && node.className.split(/\s+/).includes(className)) {
-    found.push(node);
+    found.push(node as MountElement);
   }
   for (const child of node.children || []) {
     findAll(child, className, found);
@@ -921,7 +1014,7 @@ test('submitting the add form shows inline errors and leaves the list unchanged'
   assert.equal(page.list.children.length, 0);
 });
 
-function nextTask() {
+function nextTask(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
@@ -1068,10 +1161,14 @@ test('saved tasks load on mount and a new task is written before render', () => 
 
 test('done and deleted tasks stay that way after save and load', () => {
   const tasks = [task({ id: 'a' }), task({ id: 'b' })];
-  assert.equal(tracker.toggleDone(tasks, 'a', true), true);
-  assert.equal(tracker.deleteTask(tasks, 'b'), true);
+  const toggled = tracker.toggleDone(tasks, 'a', true);
+  assert.equal(toggled.changed, true);
+  assert.equal(tasks[0].done, false);
+  const removed = tracker.deleteTask(toggled.tasks, 'b');
+  assert.equal(removed.removed, true);
+  assert.equal(tasks.length, 2);
   const store = memoryStorage();
-  assert.equal(tracker.saveTasks(tasks, store), true);
+  assert.equal(tracker.saveTasks(removed.tasks, store), true);
   const loaded = tracker.loadTasks(store);
   assert.equal(loaded.length, 1);
   assert.equal(loaded[0].id, 'a');
@@ -1082,7 +1179,7 @@ test('done and deleted tasks stay that way after save and load', () => {
 test('an unknown storage version is not overwritten until the user adds a task', () => {
   const raw = JSON.stringify({ version: 2, tasks: [task({ title: 'Future' })] });
   const store = memoryStorage({ [tracker.STORAGE_KEY]: raw });
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
   const page = createPage({ storage: store });
@@ -1116,10 +1213,10 @@ test('a blocked store shows the notice and still keeps the task in memory', () =
       throw new Error('blocked');
     },
   };
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
-  let page;
+  let page!: Page;
   try {
     page = createPage({ storage: blocked });
     assert.equal(page.notice.hidden, false);
@@ -1138,14 +1235,14 @@ test('a blocked store shows the notice and still keeps the task in memory', () =
   assert.ok(warnings.includes('Task tracker storage is unavailable.'));
 });
 
-function findAction(node, action) {
-  const found = [];
-  const walk = (current) => {
+function findAction(node: MountChild | null | undefined, action: string): MountElement[] {
+  const found: MountElement[] = [];
+  const walk = (current: MountChild | null | undefined) => {
     if (!current) {
       return;
     }
     if (typeof current.getAttribute === 'function' && current.getAttribute('data-action') === action) {
-      found.push(current);
+      found.push(current as MountElement);
     }
     for (const child of current.children || []) {
       walk(child);
@@ -1155,25 +1252,41 @@ function findAction(node, action) {
   return found;
 }
 
-function rowOf(node) {
-  let current = node;
+function rowOf(node: MountChild | { id?: string } | null | undefined): MountElement | null {
+  let current: MountChild | { id?: string } | null | undefined = node;
   while (current) {
-    if (typeof current.getAttribute === 'function' && current.getAttribute('data-id')) {
-      return current;
+    if ('getAttribute' in current && typeof current.getAttribute === 'function' && current.getAttribute('data-id')) {
+      return current as MountElement;
     }
-    current = current.parentNode;
+    current = 'parentNode' in current ? current.parentNode : null;
   }
   return null;
 }
 
-function dispatchChange(page, box) {
-  for (const fn of page.list.listeners.change || []) {
+function row(node: MountChild | { id?: string } | null | undefined): MountElement {
+  const found = rowOf(node);
+  if (!found) {
+    throw new Error('missing row');
+  }
+  return found;
+}
+
+function focused(page: Page): MountElement {
+  const node = page.doc.activeElement;
+  if (!node || !('getAttribute' in node) || typeof node.getAttribute !== 'function') {
+    throw new Error('missing active element');
+  }
+  return node as MountElement;
+}
+
+function dispatchChange(page: Page, box: MountEvent['target']) {
+  for (const fn of (page.list.listeners && page.list.listeners.change) || []) {
     fn({ target: box });
   }
 }
 
-function dispatchClick(page, target, detail) {
-  for (const fn of page.list.listeners.click || []) {
+function dispatchClick(page: Page, target: MountEvent['target'], detail?: number) {
+  for (const fn of (page.list.listeners && page.list.listeners.click) || []) {
     fn({ target: target, detail: detail });
   }
 }
@@ -1201,6 +1314,7 @@ test('each task has a Done checkbox and a done task is visibly distinct', () => 
     assert.equal(box.getAttribute('type'), 'checkbox');
     assert.equal(box.getAttribute('disabled'), null);
     assert.equal(box.hidden, false);
+    assert.ok(box.parentNode);
     assert.equal(box.parentNode.className, 'task-done');
   }
   assert.equal(boxes[0].checked, false);
@@ -1245,12 +1359,13 @@ test('checking Done marks the task, saves it, and keeps focus on that checkbox',
   assert.equal(page.list.children.length, 2);
   assert.equal(page.list.children[0].className, 'task');
   assert.equal(page.list.children[1].className, 'task is-done');
-  assert.equal(rowOf(before[1]).parentNode, null);
+  assert.equal(row(before[1]).parentNode, null);
   const after = findAction(page.list, 'toggle-done');
   assert.equal(after[0].checked, false);
   assert.equal(after[1].checked, true);
   assert.equal(page.doc.activeElement, after[1]);
-  assert.equal(rowOf(page.doc.activeElement).getAttribute('data-id'), page.list.children[1].getAttribute('data-id'));
+  const savedRow = page.list.children[1] as MountElement;
+  assert.equal(row(page.doc.activeElement).getAttribute('data-id'), savedRow.getAttribute('data-id'));
   assert.deepEqual(
     findAll(page.list, 'task-title').map((node) => node.textContent),
     ['Prepare Q1 report', 'File taxes'],
@@ -1359,10 +1474,10 @@ test('marking done still shows the task when storage cannot be written', () => {
       throw new Error('blocked');
     },
   };
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
-  let page;
+  let page!: Page;
   try {
     page = createPage({ storage: blocked });
     page.title.value = 'File taxes';
@@ -1394,10 +1509,10 @@ test('marking done does not replace a corrupt payload whose backup failed', () =
     }
     write(key, value);
   };
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
-  let page;
+  let page!: Page;
   try {
     page = createPage({ storage: store, now: () => 1000 });
     page.title.value = 'File taxes';
@@ -1448,7 +1563,7 @@ test('marking done saves and hides the notice once a corrupt backup can be writt
   };
   const original = console.warn;
   console.warn = () => {};
-  let page;
+  let page!: Page;
   try {
     page = createPage({ storage: store, now: () => 1000 });
     assert.equal(page.notice.hidden, false);
@@ -1519,7 +1634,7 @@ test('each task row has a Delete button named with that task title', () => {
     assert.equal(button.getAttribute('type'), 'button');
     assert.equal(button.getAttribute('data-action'), 'delete');
     assert.equal(button.hidden, false);
-    assert.equal(rowOf(button), button.parentNode);
+    assert.equal(row(button), button.parentNode);
     assert.equal(JSON.stringify(button.attributes).includes('Prepare'), false);
   }
   assert.deepEqual(
@@ -1548,7 +1663,7 @@ test('deleting a task removes it immediately, keeps order, and stays gone after 
   dispatchClick(page, clicked);
 
   assert.equal(page.list.children.length, 2);
-  assert.equal(rowOf(clicked).parentNode, null);
+  assert.equal(row(clicked).parentNode, null);
   assert.deepEqual(
     findAll(page.list, 'task-title').map((node) => node.textContent),
     ['Prepare Q1 report', 'Book the offsite'],
@@ -1567,21 +1682,21 @@ test('deleting a task removes it immediately, keeps order, and stays gone after 
   assert.equal(findAction(page.list, 'toggle-done')[1].checked, false);
   assert.equal(page.empty.hidden, true);
   assert.equal(page.notice.hidden, true);
-  assert.equal(page.doc.activeElement.getAttribute('data-action'), 'delete');
-  assert.equal(rowOf(page.doc.activeElement).getAttribute('data-id'), 'c');
+  assert.equal(focused(page).getAttribute('data-action'), 'delete');
+  assert.equal(row(page.doc.activeElement).getAttribute('data-id'), 'c');
   await nextTask();
   assert.equal(page.status.textContent, 'Task deleted');
 
   const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
   assert.equal(saved.version, 1);
-  assert.deepEqual(saved.tasks.map((item) => item.id), ['a', 'c']);
+  assert.deepEqual(saved.tasks.map((item: Task) => item.id), ['a', 'c']);
   assert.equal(saved.tasks[0].title, 'Prepare Q1 report');
   assert.equal(saved.tasks[0].owner, 'Priya');
   assert.equal(saved.tasks[0].dueDate, '2026-12-15');
   assert.equal(saved.tasks[0].done, false);
   assert.equal(saved.tasks[1].title, 'Book the offsite');
   assert.equal(saved.tasks[1].done, false);
-  assert.equal(saved.tasks.some((item) => item.id === 'b'), false);
+  assert.equal(saved.tasks.some((item: Task) => item.id === 'b'), false);
 
   const reloaded = createPage({ storage: store });
   assert.deepEqual(
@@ -1606,8 +1721,8 @@ test('delete moves focus to the next Delete button, else the previous, else Titl
     findAll(page.list, 'task-title').map((node) => node.textContent),
     ['File taxes', 'Book the offsite'],
   );
-  assert.equal(rowOf(page.doc.activeElement).getAttribute('data-id'), 'b');
-  assert.equal(page.doc.activeElement.getAttribute('data-action'), 'delete');
+  assert.equal(row(page.doc.activeElement).getAttribute('data-id'), 'b');
+  assert.equal(focused(page).getAttribute('data-action'), 'delete');
   assert.equal(page.list.children[0].className, 'task is-done');
 
   dispatchClick(page, findAction(page.list, 'delete')[1]);
@@ -1615,8 +1730,8 @@ test('delete moves focus to the next Delete button, else the previous, else Titl
     findAll(page.list, 'task-title').map((node) => node.textContent),
     ['File taxes'],
   );
-  assert.equal(rowOf(page.doc.activeElement).getAttribute('data-id'), 'b');
-  assert.equal(page.doc.activeElement.getAttribute('data-action'), 'delete');
+  assert.equal(row(page.doc.activeElement).getAttribute('data-id'), 'b');
+  assert.equal(focused(page).getAttribute('data-action'), 'delete');
 
   dispatchClick(page, findAction(page.list, 'delete')[0]);
   assert.equal(page.list.children.length, 0);
@@ -1643,13 +1758,13 @@ test('a double-click does not delete the task that moves under the pointer', () 
     ['File taxes', 'Book the offsite'],
   );
   assert.deepEqual(
-    JSON.parse(page.store.data[tracker.STORAGE_KEY]).tasks.map((item) => item.id),
+    JSON.parse(page.store.data[tracker.STORAGE_KEY]).tasks.map((item: Task) => item.id),
     ['b', 'c'],
   );
 
-  const movedUp = page.doc.activeElement;
+  const movedUp = focused(page);
   assert.equal(movedUp.getAttribute('data-action'), 'delete');
-  assert.equal(rowOf(movedUp).getAttribute('data-id'), 'b');
+  assert.equal(row(movedUp).getAttribute('data-id'), 'b');
   dispatchClick(page, movedUp, 2);
   assert.equal(page.list.children.length, 2);
   assert.deepEqual(
@@ -1657,7 +1772,7 @@ test('a double-click does not delete the task that moves under the pointer', () 
     ['File taxes', 'Book the offsite'],
   );
   assert.deepEqual(
-    JSON.parse(page.store.data[tracker.STORAGE_KEY]).tasks.map((item) => item.id),
+    JSON.parse(page.store.data[tracker.STORAGE_KEY]).tasks.map((item: Task) => item.id),
     ['b', 'c'],
   );
   assert.equal(page.doc.activeElement, movedUp);
@@ -1668,10 +1783,10 @@ test('a double-click does not delete the task that moves under the pointer', () 
     ['File taxes'],
   );
   assert.deepEqual(
-    JSON.parse(page.store.data[tracker.STORAGE_KEY]).tasks.map((item) => item.id),
+    JSON.parse(page.store.data[tracker.STORAGE_KEY]).tasks.map((item: Task) => item.id),
     ['b'],
   );
-  assert.equal(rowOf(page.doc.activeElement).getAttribute('data-id'), 'b');
+  assert.equal(row(page.doc.activeElement).getAttribute('data-id'), 'b');
 });
 
 test('a click that is not Delete does not remove a task', () => {
@@ -1734,10 +1849,10 @@ test('deleting still removes the task when storage cannot be written', () => {
       throw new Error('blocked');
     },
   };
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
-  let page;
+  let page!: Page;
   try {
     page = createPage({ storage: blocked });
     page.title.value = 'File taxes';
@@ -1757,7 +1872,7 @@ test('deleting still removes the task when storage cannot be written', () => {
   assert.equal(findAll(page.list, 'task-delete-name')[0].textContent, 'Delete task Second task');
   assert.equal(page.notice.hidden, false);
   assert.equal(page.notice.textContent, "Tasks can't be saved in this browser.");
-  assert.equal(page.doc.activeElement.getAttribute('data-action'), 'delete');
+  assert.equal(focused(page).getAttribute('data-action'), 'delete');
   assert.ok(warnings.includes('Task tracker storage is unavailable.'));
 });
 
@@ -1771,10 +1886,10 @@ test('deleting does not replace a corrupt payload whose backup failed', () => {
     }
     write(key, value);
   };
-  const warnings = [];
+  const warnings: string[] = [];
   const original = console.warn;
   console.warn = (message) => warnings.push(message);
-  let page;
+  let page!: Page;
   try {
     page = createPage({ storage: store, now: () => 1000 });
     page.title.value = 'File taxes';
@@ -1824,7 +1939,7 @@ test('deleting saves and hides the notice once a corrupt backup can be written',
   };
   const original = console.warn;
   console.warn = () => {};
-  let page;
+  let page!: Page;
   try {
     page = createPage({ storage: store, now: () => 1000 });
     assert.equal(page.notice.hidden, false);
@@ -1850,7 +1965,7 @@ test('deleting saves and hides the notice once a corrupt backup can be written',
   assert.equal(page.store.data[tracker.STORAGE_KEY + '.corrupt-1000'], raw);
   const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
   assert.equal(saved.version, 1);
-  assert.deepEqual(saved.tasks.map((item) => item.title), ['Second task']);
+  assert.deepEqual(saved.tasks.map((item: Task) => item.title), ['Second task']);
   assert.equal(saved.tasks[0].owner, 'Priya');
   assert.equal(saved.tasks[0].dueDate, '2026-12-20');
   assert.equal(saved.tasks[0].done, false);
