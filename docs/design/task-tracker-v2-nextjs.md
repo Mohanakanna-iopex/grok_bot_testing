@@ -8,7 +8,7 @@
 | **Baseline** | `main` at `8383ad9`, tagged `v0.1.0` (release published 2026-12-08 13:06 IST) |
 | **Previous design** | [`docs/design/task-tracker-v1.md`](task-tracker-v1.md) (merged in #8) |
 | **Author** | Solution Architect (SDLC bot team) |
-| **Status** | Approved on 2026-12-08 by Mohanakanna. Q2 and Q3 are decided (the recommended defaults, §17). Implementation deviations from PR A ([#21](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/21)), PR B ([#22](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/22)) and PR C ([#24](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/24)) are agreed (§20). |
+| **Status** | Approved on 2026-12-08 by Mohanakanna. Q2 and Q3 are decided (the recommended defaults, §17). Implementation deviations from PR A ([#21](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/21)), PR B ([#22](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/22)), PR C ([#24](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/24)), PR D ([#26](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/26)) and PR E ([#29](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/29)) are agreed (§20). |
 
 All statements about the current system cite files on `main` at `8383ad9`. Line numbers refer to that commit.
 
@@ -80,7 +80,7 @@ Browser ──HTTPS──> GitHub Pages (static files from Actions artifact)
   };
   ```
   `assetPrefix` is **not** set. With `basePath` set, Next already serves `/_next/*` under `/grok_bot_testing`, and setting both risks a double prefix. Local `next dev` uses the same base path, so dev runs at `http://localhost:3000/grok_bot_testing/` (dev and prod match; `NEXT_PUBLIC_BASE_PATH=''` overrides it if wanted).
-- **Static asset paths.** Files in `public/` (only `theme-init.js` and a favicon) are referenced through a `withBasePath()` helper, because a raw `<script src>` is not rewritten by `basePath`.
+- **Static asset paths.** Files in `public/` (only `theme-init.js` and a favicon) are referenced through a `withBasePath()` helper, because a raw `<script src>` is not rewritten by `basePath`. The favicon was missing in PR D and is being added (§20).
 - **Repo layout:** the Next app goes at the **repo root**, replacing `index.html`, `app.js`, `styles.css` and `test/`. v0.1.0 remains available at tag `v0.1.0`.
 
 ```
@@ -99,7 +99,7 @@ hooks/
   useToday.ts          local "today", refreshed at midnight/visibility (§7)
   useTheme.ts
 public/theme-init.js   sets <html data-theme> before first paint (no inline script)
-tests/unit/**, tests/component/**, e2e/**
+tests/unit/**, tests/component/**, tests/support/mount.ts, e2e/**
 ```
 
 ## 4. Component tree
@@ -189,7 +189,7 @@ A cross-tab conflict, or a failed read on load, blocks saving until the page is 
 - `isOverdue(task, today) = !task.done && task.dueDate < today`, where `today = todayLocalISO()` is built from the browser's **local** `getFullYear/getMonth/getDate` (ported from `app.js` 36–61). It is a string comparison. Never use `new Date('YYYY-MM-DD')`, which parses as UTC and shifts the day in IST.
 - `useToday()` keeps `today` in state. It recomputes on `visibilitychange` (tab shown) and `focus`, and sets a timeout for the next local midnight, so cards update without user action. This replaces v1's "next render" behaviour.
 - **Visuals (per v1 Q9, approved):** the card title and due date use `--overdue` text colour, the card gets a red left border, and a visible **"Overdue"** text badge appears, so colour is not the only cue. Done tasks are never overdue.
-- Contrast: `--overdue` must reach ≥ 4.5:1 against the card background in both themes. Light uses `#b00020` on `#ffffff` (from `styles.css` 11; ≈ 7:1). For dark, a lighter red such as `#ff8a8a` on `#1b2230` is proposed, to be verified with the axe run and a contrast check. PR C uses the light `#b00020` overdue treatment. The dark-mode overdue colour lands in PR D (§20).
+- Contrast: `--overdue` is `#b00020` in light mode (on `#ffffff`, about 7:1, from `styles.css` 11) and `#ff8a8a` on the dark card `#1b2230` (about 7:1). Both clear 4.5:1. PR C uses the light `#b00020` treatment; the dark overdue colour lands in PR D (§10, §20).
 
 ## 8. Filters (#7)
 
@@ -218,13 +218,13 @@ A cross-tab conflict, or a failed read on load, blocks saving until the page is 
 
 - **Layout:** a single centred column with `max-width: 46rem` (the same as `styles.css`). The header holds the title and the theme toggle. Next comes the add form as a card: fields stack below 48rem and form a 4-column grid at ≥ 48rem, as today. Then the filter with the counts line, then the task cards. The segmented-control look for the filter lands in PR D; PR C uses the v0.1.0 fieldset (§8, §20).
 - **Cards:** each task is an `<li>` card with a rounded 12px radius, a subtle border and shadow, and padding of 1rem (0.75rem at ≤ 360px). Row 1 holds the Done checkbox and the title, which wraps (`overflow-wrap: anywhere` so 200-character words don't overflow). Row 2 holds Owner · Due and the Overdue badge. The Delete button sits at the end and moves below on narrow screens. Done cards are muted with a struck-through title (not colour alone, as in v1).
-- **Design tokens:** CSS custom properties in `globals.css`, starting from the v0.1.0 palette (`styles.css` 3–14), with a dark set added. The font is the system font stack, because no external fonts are allowed (v1 §10).
+- **Design tokens:** CSS custom properties in `globals.css`, starting from the v0.1.0 palette (`styles.css` 3–14), with a dark set added. Light borders are darkened to reach 3:1 contrast: `--line` is `#6b7c8f` (v0.1.0's `#d5dde6` was about 1.4:1), and the notice border is `#8a5a12`. Overdue is `#b00020` in light mode and `#ff8a8a` on the dark card `#1b2230` (about 7:1). The font is the system font stack, because no external fonts are allowed (v1 §10).
 - **Dark mode:**
   - The default follows `prefers-color-scheme`.
-  - `ThemeToggle` offers Light / Dark / System. The choice is saved to `iopexTaskTracker.theme`, and a failure to save it is ignored silently, because it is cosmetic.
+  - `ThemeToggle` offers Light / Dark / System. The choice is saved to `iopexTaskTracker.theme`, and a failure to save it is ignored silently, because it is cosmetic. The static HTML renders System as the pressed theme button. A saved Light or Dark choice still colours the page before paint, and the pressed state updates on hydration (§20).
   - `public/theme-init.js` is a tiny blocking script loaded from `<head>` with `src` (not inline). It sets `document.documentElement.dataset.theme` before first paint to prevent a flash. CSS uses `:root[data-theme="dark"]`, plus a `@media (prefers-color-scheme: dark) :root:not([data-theme="light"])` fallback when JS is off.
   - `color-scheme: light dark` makes native controls (the date picker, checkboxes) match.
-- **360px:** no horizontal scroll at 360×640. All controls are ≥ 44×44px. Text can zoom to 200% without loss (WCAG 1.4.4), and the layout reflows at 320 CSS px (WCAG 1.4.10). An e2e test asserts `scrollWidth <= clientWidth` at 360px.
+- **360px:** no horizontal scroll at 360×640. All controls are ≥ 44×44px. Text can zoom to 200% without loss (WCAG 1.4.4), and the layout reflows at 320 CSS px (WCAG 1.4.10). An e2e test asserts `scrollWidth <= clientWidth` at 360px. That CI check lands in PR E (T9), not PR D (§20).
 - **Animations** use CSS transitions and keyframes only, with no animation library:
   - A card enters with fade plus 8px slide-up, 180ms.
   - Toggling done animates the strike-through and opacity, 150ms.
@@ -242,12 +242,13 @@ A cross-tab conflict, or a failed read on load, blocks saving until the page is 
 | Errors | Inline errors linked with `aria-describedby`, `aria-invalid`, and focus on the first invalid field (from v0.1.0) |
 | Status messages (4.1.3) | `#live-status` (polite, atomic) for action results. `#storage-notice` is `role="status"` (§9). |
 | Not colour alone (1.4.1) | Overdue badge text; done is shown with strike-through and a checked box |
-| Contrast (1.4.3, 1.4.11) | Text ≥ 4.5:1, UI boundaries and focus ring ≥ 3:1, in **both** themes |
+| Contrast (1.4.3, 1.4.11) | Text ≥ 4.5:1, UI boundaries and focus ring ≥ 3:1, in **both** themes. `--line` is `#6b7c8f`, the notice border is `#8a5a12`, and overdue is `#b00020` / `#ff8a8a` on `#1b2230` (§10). |
 | Keyboard (2.1.1, 2.4.7) | Every control is native and focusable, with a visible 2px focus ring. Focus rules follow §5. No keyboard traps. |
 | Reflow and zoom (1.4.10, 1.4.4) | §10 |
 | Motion (2.3.3 is AAA; respected anyway) | `prefers-reduced-motion` honoured |
 | Target size | ≥ 44×44px (2.5.5 is AAA; we target it for touch at 360px) |
-| Verification | `@axe-core/playwright` with WCAG 2.0/2.1 A and AA tags must report **zero violations** in light and dark, with an empty list, with tasks, and with an overdue task and the notice visible. A manual screen-reader pass (NVDA + Chrome, VoiceOver + Safari) is a QA step. |
+| Forced colors (#31) | `Highlight` / `HighlightText` for the system forced-colors states. A Playwright `forcedColors` check covers them (§20). |
+| Verification | `@axe-core/playwright` with WCAG 2.0/2.1 A and AA tags must report **zero violations** in light and dark, with an empty list, with tasks, and with an overdue task and the notice visible. axe lands in PR E (T9), not PR D (§20). A manual screen-reader pass (NVDA + Chrome, VoiceOver + Safari) is a QA step. |
 
 ## 12. Tech choices (pinned majors; latest versions checked on npm on 2026-12-08)
 
@@ -298,7 +299,7 @@ Use exact patch versions in the lockfile. Renovate or Dependabot is optional and
 - **Storage is untrusted:** it is parsed with `JSON.parse` only and validated field by field (§6). `seenIds` uses `Object.create(null)` or a `Set`, which handles `__proto__` ids (noted in the #15 review).
 - **No `href` or `src` from user data.** No user data goes into URLs.
 - **Theme init** is a static same-origin file, not an inline script.
-- **CSP:** GitHub Pages can't set response headers, so only a `<meta http-equiv="Content-Security-Policy">` is possible. The App Router static export emits **inline `<script>` tags** for the RSC/flight payload, so the strict `script-src 'self'` suggested in v1 §9 is likely incompatible without per-build hashes. *Proposed:* `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'`. Developer must verify it against the real `out/` output (axe and e2e green, no CSP console errors). A hash-based CSP is a follow-up (Q7). `frame-ancestors` can't be set with a meta tag.
+- **CSP:** GitHub Pages can't set response headers, so only a `<meta http-equiv="Content-Security-Policy">` is possible. The meta CSP lands in PR E (T9), not PR D (§20). The export keeps Next's inline flight scripts, which `script-src 'self' 'unsafe-inline'` allows. `theme-init.js` is loaded as an external `src`. Policy: `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'`. **Known limitation:** Next emits 8 same-origin assets before the meta CSP tag, so the meta policy doesn't cover them. This is documented and pinned by an e2e test. Together with `'unsafe-inline'`, that is a known CSP limitation for v0.2.0. A hash-based CSP that drops `'unsafe-inline'` is a recommended follow-up (Q7). `frame-ancestors` can't be set with a meta tag.
 - **Supply chain:** use a lockfile and `npm ci`, run `npm audit --omit=dev` as a non-blocking CI step, and keep dependencies minimal (§12).
 - **No secrets.** The repo is public, and the Pages deploy uses OIDC (`id-token: write`) with no tokens committed.
 
@@ -325,7 +326,7 @@ Use exact patch versions in the lockfile. Renovate or Dependabot is optional and
 
 ## 17. Open questions
 
-Mohanakanna decided Q2 and Q3 on 2026-12-08, accepting the recommended defaults. For every other question, the default is assumed until Mohanakanna decides otherwise.
+Mohanakanna decided Q2 and Q3 on 2026-12-08, accepting the recommended defaults. PR D decided Q11 (§10). For every other question, the default is assumed until Mohanakanna decides otherwise.
 
 1. **Q1: v0.2.0 milestone missing.** Our GitHub access can't create milestones. *Default:* Mohanakanna creates "v0.2.0" and attaches #19. Development doesn't wait on it.
 2. **Q2: #15 edge case A (unknown version).** **Decided 2026-12-08 by Mohanakanna:** back up unknown-version data to `.unsupported-<stamp>` before the first overwrite (§6.4 A).
@@ -333,11 +334,11 @@ Mohanakanna decided Q2 and Q3 on 2026-12-08, accepting the recommended defaults.
 4. **Q4: Storage format.** *Default:* keep writing `{version:1}` to `iopexTaskTracker.v1` with no migration (§6.2).
 5. **Q5: Theme toggle shape.** *Default:* three options, Light / Dark / System, saved under `iopexTaskTracker.theme`, defaulting to System. Alternative: a two-state toggle.
 6. **Q6: Backup clean-up.** Backup keys accumulate forever. *Default:* no clean-up in v0.2.0.
-7. **Q7: CSP strictness.** *Default:* a meta CSP with `'unsafe-inline'` for scripts and styles (§14). A hash-based strict CSP is a follow-up.
+7. **Q7: CSP strictness.** *Default:* a meta CSP with `'unsafe-inline'` for scripts and styles (§14). A hash-based CSP that drops `'unsafe-inline'` is a recommended follow-up. The meta policy also misses 8 same-origin assets emitted before the tag (§14, §20).
 8. **Q8: "Animations" scope.** The AC says only "the UI uses animations". *Default:* the set in §10, all disabled under reduced motion.
 9. **Q9: Toggle announcements.** v0.1.0 announces nothing on toggle. *Default:* stay silent on success and announce only a failed save (§9).
 10. **Q10: Repo layout.** *Default:* the Next app at the repo root, with v0.1.0 files removed (kept at tag `v0.1.0`). Alternative: `web/` subfolder.
-11. **Q11: Overdue colour in dark mode.** *Default:* a lighter red token (≈ `#ff8a8a`) with ≥ 4.5:1 contrast, plus the badge and border.
+11. **Q11: Overdue colour in dark mode.** **Decided in PR D:** `#ff8a8a` on the dark card `#1b2230` (about 7:1), with `#b00020` in light mode, plus the badge and border (§10, §20).
 12. **Q12: Pages source switch.** This needs an admin (Mohanakanna), timed per §13. The deploy AC can't be verified until it's done.
 
 ## 18. Acceptance-criteria traceability
@@ -380,9 +381,9 @@ Sizes: S ≤ ½ day, M ≈ 1 day, L ≈ 2 days.
 | T4 | `useTaskStore` + `TaskTrackerApp` + AddTaskForm + TaskList/TaskCard + Done/Delete + LiveAnnouncer + StorageNotice, with focus rules and the save-result announcements | L | P1–P4, #16.1–2 | T2 |
 | T5 | Filters + counts + empty states | S | #7.1–5 | T4 |
 | T6 | Overdue: `useToday`, the badge and styling | S | #6.1–3 | T4 |
-| T7 | Visual design: tokens, cards, dark mode (`theme-init.js`, ThemeToggle), 360px, animations with reduced motion | L | D1–D4 | T4 |
-| T8 | Playwright + axe suite against `out/` under `/grok_bot_testing/`: seeded v0.1.0 data, 360px, dark, reduced motion, quota failure. Added to `ci.yml`. | M | D5, E1, P6 | T5–T7 |
-| T9 | `deploy.yml` (configure, upload, deploy pages). README rewrite (run, test, deploy, cutover). Meta CSP verified against `out/`. | S | E2 | T8 |
+| T7 | Visual design: tokens, cards, dark mode (`theme-init.js`, ThemeToggle), 360px layout, animations with reduced motion. axe, the 360px CI check and the meta CSP are T9, not this task (§20). | L | D1–D4 | T4 |
+| T8 | Playwright suite against `out/` under `/grok_bot_testing/`: seeded v0.1.0 data, dark, reduced motion, quota failure. Added to `ci.yml`. axe and the 360px CI check are T9 (§20). | M | D5, E1, P6 | T5–T7 |
+| T9 | `deploy.yml` (configure, upload, deploy pages). README rewrite (run, test, deploy, cutover), including that `tests/support/mount.ts` stays. axe, the 360px CI check, and the meta CSP, verified against `out/`. | S | E2 | T8 |
 | T10 | Cutover with Mohanakanna: Pages source → GitHub Actions, dispatch the deploy, smoke test | S | E2 | T9 merged |
 
 **Suggested PRs:**
@@ -406,7 +407,7 @@ Developer raised these in PR A ([#21](https://github.com/Mohanakanna-iopex/grok_
 
 - `test.yml` stays alongside the new `ci.yml` until PR E, so the live v0.1.0 tests keep running.
 - In PR A the ported domain functions keep in-place mutation, because the 48 ported tests assert it. They become immutable (return new arrays, per §5) in PR B together with `useTaskStore`.
-- `lib/mount.ts` ports the v0.1.0 DOM controller and is covered by 27 tests. The Next page doesn't use it, and it is removed in PR E.
+- `tests/support/mount.ts` ports the v0.1.0 DOM controller. The Next page doesn't use it. It is kept, not removed in PR E, because `tests/unit/tracker.spec.ts` still runs the 48 ported DOM cases through it. The README records this.
 - ESLint is pinned at 9.39.5, because the plugins in `eslint-config-next@16.5.1` only support ESLint 9.
 - Vitest files are named `*.spec.ts`, because Node 22's `node --test` would also collect `*.test.ts`.
 - CI runs `node --test "test/**/*.js"`, because `node --test test/` fails on Node 22/24 (it loads `test/` as a module).
@@ -425,3 +426,20 @@ From PR C ([#24](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/24))
 From PR B ([#22](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/22)), requested by Code Reviewer:
 
 - A cross-tab conflict, or a failed read on load, blocks saving until the page is reloaded, not just for one action (§6.3, §6.4).
+
+### PR D (#26)
+
+Mohanakanna approved these on 2026-12-08.
+
+- Light borders are darkened to reach 3:1 contrast. `--line` is `#6b7c8f` (v0.1.0's `#d5dde6` was about 1.4:1), and the notice border is `#8a5a12`. Overdue is `#b00020` in light mode and `#ff8a8a` on the dark card `#1b2230` (about 7:1).
+- axe, the 360px CI check and the meta CSP land in PR E (T9), not PR D. The export keeps Next's inline flight scripts, which `script-src 'self' 'unsafe-inline'` allows. `theme-init.js` is loaded as an external `src`.
+- The static HTML renders System as the pressed theme button. A saved Light or Dark choice still colours the page before paint, and the pressed state updates on hydration.
+- The favicon from §3 was missing in PR D and is being added.
+
+### PR E (#29)
+
+Mohanakanna approved these on 2026-12-08.
+
+- `tests/support/mount.ts` is kept, not removed in PR E, because `tests/unit/tracker.spec.ts` still runs the 48 ported DOM cases through it. The README records this.
+- Next emits 8 same-origin assets before the meta CSP tag, so the meta policy doesn't cover them. This is documented and pinned by an e2e test. Together with `'unsafe-inline'`, this is a known CSP limitation (§14). A hash-based CSP that drops `'unsafe-inline'` is a recommended follow-up.
+- Forced-colors support ([#31](https://github.com/Mohanakanna-iopex/grok_bot_testing/issues/31)) is added: `Highlight` / `HighlightText` states and a Playwright `forcedColors` check (§11).
