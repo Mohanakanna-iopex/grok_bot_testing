@@ -57,9 +57,6 @@ const tracker = {
 };
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-const css = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
-const appSource = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 
 function readSourceTree(dir: string) {
   const full = path.join(root, dir);
@@ -133,24 +130,6 @@ function memoryStorage(initial?: Record<string, string>): MemoryStore {
 }
 
 test('page scaffold matches the GitHub Pages shell', () => {
-  assert.match(html, /<!doctype html>/i);
-  assert.match(html, /<html lang="en">/);
-  assert.match(html, /<meta charset="utf-8">/);
-  assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
-  assert.match(html, /<title>iOPEX Task Tracker<\/title>/);
-  assert.match(html, /<h1>iOPEX Task Tracker<\/h1>/);
-  assert.match(html, /<link rel="stylesheet" href="styles\.css">/);
-  assert.match(html, /<script src="app\.js" defer><\/script>/);
-  assert.doesNotMatch(html, /https?:\/\//);
-  assert.doesNotMatch(html, /src="\/|href="\//);
-  assert.match(html, /id="task-form"/);
-  assert.match(html, /id="filter"/);
-  assert.match(html, /id="task-list"/);
-  assert.match(html, /id="empty-state"/);
-  assert.match(html, /maxlength="200"/);
-  assert.match(html, /maxlength="100"/);
-  assert.match(html, /value="all" checked/);
-
   const layout = fs.readFileSync(path.join(root, 'app/layout.tsx'), 'utf8');
   const page = fs.readFileSync(path.join(root, 'app/page.tsx'), 'utf8');
   const nextConfig = fs.readFileSync(path.join(root, 'next.config.ts'), 'utf8');
@@ -163,12 +142,6 @@ test('page scaffold matches the GitHub Pages shell', () => {
 });
 
 test('user data is not written with HTML injection sinks', () => {
-  for (const source of [html, css, appSource]) {
-    assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|document\.write|\beval\s*\(/);
-  }
-  assert.doesNotMatch(appSource, /new Date\(\s*(task\.dueDate|value|input\.dueDate|['"])/);
-  assert.match(appSource, /getFullYear\(\)/);
-  assert.match(appSource, /'use strict'/);
   assert.doesNotMatch(nextSource, /innerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|dangerouslySetInnerHTML|new Function/);
   assert.doesNotMatch(nextSource, /new Date\(\s*(task\.dueDate|value|input\.dueDate|['"])/);
   const themeInit = fs.readFileSync(path.join(root, 'public/theme-init.js'), 'utf8');
@@ -694,15 +667,17 @@ test('an unknown storage version is not overwritten on load', () => {
 });
 
 test('the add form keeps required fields and lets script validation run', () => {
-  assert.match(html, /<form id="task-form"[^>]*novalidate>/);
-  assert.match(html, /<label for="task-title">Title<\/label>/);
-  assert.match(html, /<label for="task-owner">Owner<\/label>/);
-  assert.match(html, /<label for="task-due">Due date<\/label>/);
-  assert.match(html, /id="task-title"[^>]*required[^>]*maxlength="200"/);
-  assert.match(html, /id="task-owner"[^>]*required[^>]*maxlength="100"/);
-  assert.match(html, /id="task-due"[^>]*type="date"[^>]*required/);
-  assert.match(html, />Add task</);
-  assert.match(html, /id="live-status"[^>]*aria-live="polite"/);
+  const form = fs.readFileSync(path.join(root, 'components/AddTaskForm.tsx'), 'utf8');
+  const live = fs.readFileSync(path.join(root, 'components/LiveAnnouncer.tsx'), 'utf8');
+  assert.match(form, /id="task-form"/);
+  assert.match(form, /noValidate/);
+  assert.match(form, /htmlFor=\{field\.id\}/);
+  assert.match(form, /maxLength=\{field\.key === 'title' \? 200/);
+  assert.match(form, /type=\{field\.key === 'dueDate' \? 'date'/);
+  assert.match(form, /required/);
+  assert.match(form, />\s*Add task\s*</);
+  assert.match(live, /id="live-status"/);
+  assert.match(live, /aria-live="polite"/);
 });
 
 test('applyAddSubmission appends a trimmed task or reports the first invalid field', () => {
@@ -1294,8 +1269,9 @@ function dispatchClick(page: Page, target: MountEvent['target'], detail?: number
 }
 
 test('each task has a Done checkbox and a done task is visibly distinct', () => {
-  assert.match(css, /\.task\.is-done \.task-title\s*\{[^}]*text-decoration:\s*line-through/);
-  assert.match(css, /\.task\.is-done \.task-title\s*\{[^}]*color:\s*var\(--muted\)/);
+  const cardCss = fs.readFileSync(path.join(root, 'components/task-tracker.module.css'), 'utf8');
+  assert.match(cardCss, /\.titleDone\s*\{[^}]*color:\s*var\(--muted\)/);
+  assert.match(cardCss, /text-decoration-line:\s*line-through/);
 
   const openTask = task({ id: 'open', title: 'Prepare Q1 report', done: false });
   const doneTask = task({ id: 'done', title: 'File taxes', owner: 'Amir', done: true });
@@ -1616,9 +1592,10 @@ function threeTasks() {
 }
 
 test('each task row has a Delete button named with that task title', () => {
-  assert.match(css, /\.task-delete\s*\{/);
-  assert.doesNotMatch(appSource, /\bconfirm\s*\(/);
-  assert.doesNotMatch(appSource, /\bprompt\s*\(/);
+  assert.match(
+    fs.readFileSync(path.join(root, 'components/task-tracker.module.css'), 'utf8'),
+    /\.delete\s*\{/,
+  );
   assert.doesNotMatch(nextSource, /\bconfirm\s*\(/);
   assert.doesNotMatch(nextSource, /\bprompt\s*\(/);
 

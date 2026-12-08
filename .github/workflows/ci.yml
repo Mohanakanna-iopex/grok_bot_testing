@@ -40,9 +40,6 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: v0.1.0 unit tests
-        run: node --test "test/**/*.js"
-
       - name: Audit production dependencies
         run: npm audit --omit=dev
         continue-on-error: true
@@ -56,3 +53,34 @@ jobs:
           name: next-export
           path: out/
           if-no-files-found: error
+
+  e2e:
+    needs: checks
+    runs-on: ubuntu-latest
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      CI: "true"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download static export
+        uses: actions/download-artifact@v7
+        with:
+          name: next-export
+          path: out
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps
+
+      - name: End-to-end and axe tests
+        run: npm run test:e2e

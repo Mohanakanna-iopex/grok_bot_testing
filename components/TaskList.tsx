@@ -15,12 +15,79 @@ type TaskListProps = {
   deleteRef: (id: string) => RefCallback<HTMLButtonElement>;
   onToggle: (id: string, done: boolean, detail: number) => void;
   onDelete: (id: string, event: MouseEvent<HTMLButtonElement>) => void;
+  onSwallowedFocus: (id: string) => void;
 };
 
-type ExitingCard = {
+type Slot = {
+  id: string;
   task: Task;
+  exiting: boolean;
   overdue: boolean;
 };
+
+function sourceKey(list: readonly { id: string }[]): string {
+  return list.map((item) => item.id).join('\n');
+}
+
+function liveTasksDrifted(slots: readonly Slot[], tasks: readonly Task[]): boolean {
+  const live = slots.filter((slot) => !slot.exiting);
+  if (live.length !== tasks.length) {
+    return true;
+  }
+  for (let index = 0; index < tasks.length; index += 1) {
+    if (live[index]?.task !== tasks[index]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Live cards follow nextTasks, which is what the filter just asked to show.
+// An exiting card is inserted ahead of the live cards that used to follow it,
+// so a delete in the middle collapses there instead of under the last card.
+function reconcileSlots(
+  slots: readonly Slot[],
+  nextTasks: readonly Task[],
+  deletedIds: ReadonlySet<string>,
+  animate: boolean,
+  today: string,
+): Slot[] {
+  const exits = new Map<string, { slot: Slot; at: number; order: number }>();
+  let liveBefore = 0;
+  slots.forEach((slot, order) => {
+    const becomingExit = deletedIds.has(slot.id) && animate && !slot.exiting;
+    if (slot.exiting || becomingExit) {
+      if (!exits.has(slot.id)) {
+        exits.set(slot.id, {
+          at: liveBefore,
+          order,
+          slot: slot.exiting
+            ? slot
+            : {
+                id: slot.id,
+                task: slot.task,
+                exiting: true,
+                overdue: today !== '' && isOverdue(slot.task, today),
+              },
+        });
+      }
+      return;
+    }
+    if (nextTasks.some((task) => task.id === slot.id) && !deletedIds.has(slot.id)) {
+      liveBefore += 1;
+    }
+  });
+
+  const rows: Slot[] = nextTasks
+    .filter((task) => !deletedIds.has(task.id))
+    .map((task) => ({ id: task.id, task, exiting: false, overdue: false }));
+  const inserts = [...exits.values()].sort((left, right) => right.at - left.at || right.order - left.order);
+  for (const item of inserts) {
+    const at = Math.min(Math.max(item.at, 0), rows.length);
+    rows.splice(at, 0, item.slot);
+  }
+  return rows;
+}
 
 export function TaskList({
   tasks,
@@ -31,57 +98,64 @@ export function TaskList({
   deleteRef,
   onToggle,
   onDelete,
+  onSwallowedFocus,
 }: TaskListProps) {
-  const [trackedSource, setTrackedSource] = useState(sourceTasks);
-  const [exiting, setExiting] = useState<ExitingCard[]>([]);
+  const [trackedSource, setTrackedSource] = useState(() => sourceKey(sourceTasks));
+  const [slots, setSlots] = useState<Slot[]>(() =>
+    tasks.map((task) => ({ id: task.id, task, exiting: false, overdue: false })),
+  );
 
-  if (sourceTasks !== trackedSource) {
-    const nextIds = new Set(sourceTasks.map((task) => task.id));
-    const removed = trackedSource.filter((task) => !nextIds.has(task.id));
-    setTrackedSource(sourceTasks);
-    if (removed.length > 0 && allowTaskExitMotion()) {
-      setExiting((current) => {
-        const seen = new Set(current.map((item) => item.task.id));
-        const added = removed
-          .filter((task) => !seen.has(task.id))
-          .map((task) => ({ task, overdue: today !== '' && isOverdue(task, today) }));
-        return added.length > 0 ? current.concat(added) : current;
-      });
-    }
+  const nextSourceKey = sourceKey(sourceTasks);
+  let displaySlots = slots;
+  if (nextSourceKey !== trackedSource || liveTasksDrifted(slots, tasks)) {
+    const previousIds = trackedSource === '' ? [] : trackedSource.split('\n');
+    const nextIds = new Set(nextSourceKey === '' ? [] : nextSourceKey.split('\n'));
+    const deletedIds = new Set(previousIds.filter((id) => !nextIds.has(id)));
+    const animate = deletedIds.size > 0 && allowTaskExitMotion();
+    displaySlots = reconcileSlots(slots, tasks, deletedIds, animate, today);
+    setTrackedSource(nextSourceKey);
+    setSlots(displaySlots);
   }
 
+  const exitingKey = displaySlots
+    .filter((slot) => slot.exiting)
+    .map((slot) => slot.id)
+    .join('\n');
+
   useEffect(() => {
-    if (exiting.length === 0) {
+    if (exitingKey === '') {
       return undefined;
     }
     const timer = setTimeout(() => {
-      setExiting([]);
+      setSlots((current) => current.filter((slot) => !slot.exiting));
     }, MOTION.exitMs);
     return () => {
       clearTimeout(timer);
     };
-  }, [exiting]);
+  }, [exitingKey]);
 
   return (
     <ul id="task-list" className={styles.list} aria-label="Tasks" aria-busy={ready ? undefined : true}>
       {ready ? (
-        tasks.map((task) => (
-          <TaskCard
-            key={task.id}
-            task={task}
-            overdue={today !== '' && isOverdue(task, today)}
-            doneRef={doneRef(task.id)}
-            deleteRef={deleteRef(task.id)}
-            onToggle={onToggle}
-            onDelete={onDelete}
-          />
-        ))
+        displaySlots.map((slot) =>
+          slot.exiting ? (
+            <ExitCard key={'exit-' + slot.id} task={slot.task} overdue={slot.overdue} />
+          ) : (
+            <TaskCard
+              key={slot.id}
+              task={slot.task}
+              overdue={today !== '' && isOverdue(slot.task, today)}
+              doneRef={doneRef(slot.id)}
+              deleteRef={deleteRef(slot.id)}
+              onToggle={onToggle}
+              onDelete={onDelete}
+              onSwallowedFocus={onSwallowedFocus}
+            />
+          ),
+        )
       ) : (
         <li className={styles.loading}>Loading tasks...</li>
       )}
-      {exiting.map((item) => (
-        <ExitCard key={'exit-' + item.task.id} task={item.task} overdue={item.overdue} />
-      ))}
     </ul>
   );
 }

@@ -123,6 +123,11 @@ test('theme-init sets data-theme before paint from the saved preference', () => 
   assert.match(source, /iopexTaskTracker\.theme/);
   assert.doesNotMatch(source, /innerHTML|eval\(|new Function|document\.write/);
   const layout = fs.readFileSync(path.join(root, 'app/layout.tsx'), 'utf8');
+  assert.match(layout, /CONTENT_SECURITY_POLICY/);
+  assert.match(layout, /httpEquiv="Content-Security-Policy"/);
+  assert.match(layout, /script-src 'self' 'unsafe-inline'/);
+  assert.match(layout, /style-src 'self' 'unsafe-inline'/);
+  assert.match(layout, /object-src 'none'/);
   assert.match(layout, /theme-init\.js/);
   assert.match(layout, /withBasePath\('\/favicon\.svg'\)/);
   assert.match(layout, /rel="icon"/);
