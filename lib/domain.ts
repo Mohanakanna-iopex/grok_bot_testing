@@ -1,0 +1,227 @@
+import { createId } from './ids';
+
+export const TITLE_MAX = 200;
+export const OWNER_MAX = 100;
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export type Task = {
+  id: string;
+  title: string;
+  owner: string;
+  dueDate: string;
+  done: boolean;
+  createdAt: number;
+};
+
+export type TaskDeps = {
+  id?: string;
+  now?: number;
+};
+
+export type FieldName = 'title' | 'owner' | 'dueDate';
+
+export type FieldErrors = Partial<Record<FieldName, string>>;
+
+export type ValidationResult = {
+  ok: boolean;
+  errors: FieldErrors;
+};
+
+export type AddSubmission = {
+  ok: boolean;
+  task: Task | null;
+  errors: FieldErrors;
+  focus: string;
+  announcement: string;
+};
+
+const FIELD_ORDER: readonly FieldName[] = ['title', 'owner', 'dueDate'];
+
+export function todayLocalISO(now?: Date): string {
+  const date = now instanceof Date ? now : new Date();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return date.getFullYear() + '-' + month + '-' + day;
+}
+
+export function isRealISODate(value: unknown): value is string {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const match = ISO_DATE.exec(value);
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  // Build the date from numeric parts. A date-only string parses as UTC and can shift the day.
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+
+export function isOverdue(task: { done?: boolean; dueDate?: unknown } | null | undefined, today?: unknown): boolean {
+  const day = typeof today === 'string' ? today : todayLocalISO();
+  return Boolean(task) && !task!.done && typeof task!.dueDate === 'string' && task!.dueDate < day;
+}
+
+export function filterTasks(tasks: readonly Task[] | null | undefined, filter: string): Task[] {
+  if (!Array.isArray(tasks)) {
+    return [];
+  }
+  if (filter === 'open') {
+    return tasks.filter((task) => {
+      return !task.done;
+    });
+  }
+  if (filter === 'done') {
+    return tasks.filter((task) => {
+      return task.done;
+    });
+  }
+  return tasks.slice();
+}
+
+export function validateTaskInput(input: unknown): ValidationResult {
+  const source = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+  const title = typeof source.title === 'string' ? source.title.trim() : '';
+  const owner = typeof source.owner === 'string' ? source.owner.trim() : '';
+  const errors: FieldErrors = {};
+
+  if (typeof source.title !== 'string' || title.length < 1) {
+    errors.title = 'Enter a title.';
+  } else if (title.length > TITLE_MAX) {
+    errors.title = 'Title must be 200 characters or fewer.';
+  }
+  if (typeof source.owner !== 'string' || owner.length < 1) {
+    errors.owner = 'Enter an owner.';
+  } else if (owner.length > OWNER_MAX) {
+    errors.owner = 'Owner must be 100 characters or fewer.';
+  }
+  if (!isRealISODate(source.dueDate)) {
+    errors.dueDate = 'Choose a due date.';
+  }
+
+  return {
+    ok: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function createTask(input: { title: string; owner: string; dueDate: string }, deps?: TaskDeps): Task {
+  const options = deps || {};
+  return {
+    id: options.id || createId(),
+    title: input.title.trim(),
+    owner: input.owner.trim(),
+    dueDate: input.dueDate,
+    done: false,
+    createdAt: typeof options.now === 'number' ? options.now : Date.now(),
+  };
+}
+
+export function addTask(tasks: Task[], input: unknown, deps?: TaskDeps): Task | null {
+  if (!validateTaskInput(input).ok || !input || typeof input !== 'object') {
+    return null;
+  }
+  const source = input as { title: string; owner: string; dueDate: string };
+  const task = createTask(source, deps);
+  tasks.push(task);
+  return task;
+}
+
+export function toggleDone(tasks: Task[] | null | undefined, id: string, done?: boolean): boolean {
+  const task = findTask(tasks, id);
+  if (!task) {
+    return false;
+  }
+  task.done = typeof done === 'boolean' ? done : !task.done;
+  return true;
+}
+
+export function deleteTask(tasks: Task[] | null | undefined, id: string): boolean {
+  if (!Array.isArray(tasks)) {
+    return false;
+  }
+  const index = findTaskIndex(tasks, id);
+  if (index === -1) {
+    return false;
+  }
+  tasks.splice(index, 1);
+  return true;
+}
+
+function findTask(tasks: Task[] | null | undefined, id: string): Task | null {
+  if (!Array.isArray(tasks)) {
+    return null;
+  }
+  const index = findTaskIndex(tasks, id);
+  return index === -1 ? null : (tasks[index] ?? null);
+}
+
+function findTaskIndex(tasks: Task[] | null | undefined, id: string): number {
+  if (!Array.isArray(tasks)) {
+    return -1;
+  }
+  for (let i = 0; i < tasks.length; i += 1) {
+    const item = tasks[i];
+    if (item && item.id === id) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function emptyStateMessage(filter: string, tasks: readonly Task[] | null | undefined): string {
+  if (filterTasks(tasks, filter).length > 0) {
+    return '';
+  }
+  if (filter === 'open') {
+    return 'No open tasks.';
+  }
+  if (filter === 'done') {
+    return 'No done tasks.';
+  }
+  return 'No tasks yet.';
+}
+
+function firstInvalidField(errors: FieldErrors): string {
+  for (let i = 0; i < FIELD_ORDER.length; i += 1) {
+    const field = FIELD_ORDER[i];
+    if (field && errors[field]) {
+      return field;
+    }
+  }
+  return '';
+}
+
+export function applyAddSubmission(tasks: Task[], input: unknown, deps?: TaskDeps): AddSubmission {
+  const validation = validateTaskInput(input);
+  if (!validation.ok) {
+    return {
+      ok: false,
+      task: null,
+      errors: validation.errors,
+      focus: firstInvalidField(validation.errors),
+      announcement: '',
+    };
+  }
+  const task = addTask(tasks, input, deps);
+  if (!task) {
+    return {
+      ok: false,
+      task: null,
+      errors: validation.errors,
+      focus: '',
+      announcement: '',
+    };
+  }
+  return {
+    ok: true,
+    task,
+    errors: {},
+    focus: 'title',
+    announcement: 'Task added',
+  };
+}
