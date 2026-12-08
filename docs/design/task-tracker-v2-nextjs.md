@@ -8,7 +8,7 @@
 | **Baseline** | `main` at `8383ad9`, tagged `v0.1.0` (release published 2026-12-08 13:06 IST) |
 | **Previous design** | [`docs/design/task-tracker-v1.md`](task-tracker-v1.md) (merged in #8) |
 | **Author** | Solution Architect (SDLC bot team) |
-| **Status** | Draft. Needs Mohanakanna's approval before development starts. |
+| **Status** | Approved on 2026-12-08 by Mohanakanna. Q2 and Q3 are decided (the recommended defaults, §17). Implementation deviations from PR A ([#21](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/21)) are agreed (§20). |
 
 All statements about the current system cite files on `main` at `8383ad9`. Line numbers refer to that commit.
 
@@ -131,8 +131,8 @@ DOM ids from v0.1.0 (`task-form`, `task-title`, `task-owner`, `task-due`, `filte
 
 - **No external state library.** `useReducer` in `useTaskStore` holds `{status: 'loading'|'ready', tasks, storage: {available, safeToSave, keepStoredRaw, pendingBackup}}`. The filter (`'all'|'open'|'done'`) is a separate `useState` in `TaskTrackerApp`, initialised to `'all'` and **not persisted** (#7 AC2; v1 §6 #5).
 - **Hydration:** a `useEffect` on mount calls `readStoredState()` and dispatches `hydrated`. Until then, the list shows a placeholder with no tasks, and actions are disabled. This takes one frame.
-- **Persistence happens in the command, not in an effect.** Each command (`add`, `toggle`, `remove`) computes the next task list with the pure `lib/domain.ts` functions, calls `persist(next)` synchronously, dispatches the new state, and **returns `{saved: boolean}`** to the caller. The caller chooses the announcement from that result (§9). Saving from a `useEffect([tasks])` is rejected: it would save on hydrate (clobbering an unknown version, see v1 §4.3), and the save result wouldn't be known when the announcement is made, which is #16's root cause in a React shape.
-- **Immutable updates.** Domain functions return new arrays and objects. The v0.1.0 versions mutate (`tasks.push`, `splice`, `app.js` 134, 152) and are re-expressed as pure functions with the same contracts.
+- **Persistence happens in the command, not in an effect.** Each command (`add`, `toggle`, `remove`) computes the next task list with the `lib/domain.ts` functions, calls `persist(next)` synchronously, dispatches the new state, and **returns `{saved: boolean}`** to the caller. The caller chooses the announcement from that result (§9). Saving from a `useEffect([tasks])` is rejected: it would save on hydrate (clobbering an unknown version, see v1 §4.3), and the save result wouldn't be known when the announcement is made, which is #16's root cause in a React shape.
+- **Immutable updates.** Domain functions return new arrays and objects. The v0.1.0 versions mutate (`tasks.push`, `splice`, `app.js` 134, 152) and are re-expressed as pure functions with the same contracts. PR A keeps the in-place mutation, because the 48 ported tests assert it. The immutable versions land in PR B together with `useTaskStore` (§20).
 - **Focus management** is kept per v0.1.0: Title after add, the same checkbox after toggle, next/previous Delete or Title after delete. It's done with refs keyed by task id and applied in `useLayoutEffect` after the list commits.
 
 ## 6. Data model and storage
@@ -158,19 +158,19 @@ v2 reads and writes `iopexTaskTracker.v1` with `{version:1, tasks}` and **does n
 | Storage getter throws or is missing | `available:false`. The notice shows on mount, and tasks stay in memory for the session. (Same as `app.js` 365–378.) |
 | Key absent | `[]`, safe to save. |
 | Corrupt (JSON error, not a plain object, `tasks` not an array) | Back up once to `.corrupt-<stamp>`, deduplicated by content, with suffixes `-1`…`-7`. If the backup fails, set `keepStoredRaw`, show the notice, and never overwrite the main key until a later mutation manages to write the backup. (Same as `app.js` 276–399, 735–770.) |
-| Unknown `version` | **Changed (pending decision, §6.4 A):** return `[]`, don't write on load, and on the first mutation back up the raw value to `.unsupported-<stamp>` before writing v1. If that backup fails, behave like `keepStoredRaw`. |
-| Entries invalid or duplicated | **Changed (pending decision, §6.4 B):** see below. |
+| Unknown `version` | **Changed (decided, §6.4 A):** return `[]`, don't write on load, and on the first mutation back up the raw value to `.unsupported-<stamp>` before writing v1. If that backup fails, behave like `keepStoredRaw`. |
+| Entries invalid or duplicated | **Changed (decided, §6.4 B):** see below. |
 | Backup guard (Code Reviewer nit on app.js:618) | **New:** a deferred backup copies only if the main key still equals the raw string seen at load. If another tab has changed it since, don't back up and don't overwrite. Show the notice and ask for a reload (§9). |
 
-### 6.4 Handling the two #15 review edge cases (**pending Mohanakanna's decision**)
+### 6.4 Handling the two #15 review edge cases (**decided 2026-12-08**)
 
-Code Reviewer's review of PR #15 ([review 6235210782](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/15#pullrequestreview-6235210782), inline notes on `app.js`) found two places where data is lost silently. Both match design v1 §4.3 as written, so neither was a defect in v0.1.0. v2 is the right place to close them.
+Code Reviewer's review of PR #15 ([review 6235210782](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/15#pullrequestreview-6235210782), inline notes on `app.js`) found two places where data is lost silently. Both match design v1 §4.3 as written, so neither was a defect in v0.1.0. v2 is the right place to close them. Mohanakanna accepted both recommendations on 2026-12-08 (Q2 and Q3).
 
 **A. Unknown-version data is overwritten without a backup on the first add.**
-*Recommendation:* on the first mutation after loading an unrecognised version, write the raw string to `iopexTaskTracker.v1.unsupported-<stamp>`, using the same deduplicating helper and suffix logic as the corrupt backup, generalised to `writeBackup(kind, raw)`. Only then write v1. If the backup fails, keep the stored value, show and announce the notice, and keep the change in memory. The behaviour on load is unchanged: nothing is written.
+*Decision:* on the first mutation after loading an unrecognised version, write the raw string to `iopexTaskTracker.v1.unsupported-<stamp>`, using the same deduplicating helper and suffix logic as the corrupt backup, generalised to `writeBackup(kind, raw)`. Only then write v1. If the backup fails, keep the stored value, show and announce the notice, and keep the change in memory. The behaviour on load is unchanged: nothing is written.
 
 **B. Loaded entries that are dropped as invalid or duplicate are lost on the next save.**
-*Recommendation:*
+*Decision:*
 1. **Truncate instead of dropping** an otherwise-valid entry whose trimmed title is over 200 or owner is over 100 characters: `slice(0, 200)` / `slice(0, 100)`, then trim again. A `console.warn` reports how many were truncated.
 2. **Drop exact-duplicate ids.** The first occurrence is kept, as today (`app.js` 255–266).
 3. Entries with no recoverable id, title, owner, date or `done` are still dropped.
@@ -254,10 +254,10 @@ With A and B, no stored byte is lost without a copy. Backups never expire automa
 | Framework | Next.js App Router, `output: 'export'` | `next@16.x` (latest 16.5.1) | Required by #19. App Router is the current default, and static export suits Pages. |
 | UI runtime | React | `react@19.x`, `react-dom@19.x` (19.3.1) | A peer of Next 16 |
 | Language | TypeScript, `strict: true` | `typescript@~6.0` (**not 7.x**) | npm `latest` is 7.0.2, but `eslint-config-next@16.5.1` and `typescript-eslint@8.75` declare peer `typescript >=4.8.4 <6.1.0`. Pin 6.0 until the toolchain supports 7. |
-| Lint | ESLint flat config with `eslint-config-next` | `eslint@9.x` or `10.x`, as `eslint-config-next@16` accepts (`>=9`) | Next's rules plus `react-hooks`. Add a rule banning `dangerouslySetInnerHTML` (§14). |
+| Lint | ESLint flat config with `eslint-config-next` | `eslint@9.39.5` | The plugins in `eslint-config-next@16.5.1` only support ESLint 9 (§20). Next's rules plus `react-hooks`. Add a rule banning `dangerouslySetInnerHTML` (§14). |
 | Styling | CSS Modules plus global CSS custom properties | built into Next, no dependency | Ports the existing token-based `styles.css` directly. Dark mode is just a token swap. No runtime CSS-in-JS. Fewer dependencies than Tailwind, and the design is small. (Tailwind 4.3 is a reasonable alternative; not chosen to keep the dependency count and learning curve low.) |
 | Animation | CSS transitions and keyframes | no dependency | Enough for enter, toggle and exit, keeps the bundle small, and reduced motion is easy to honour |
-| Unit and component tests | Vitest with React Testing Library on jsdom | `vitest@5.x` (5.1.2), `@testing-library/react@16.x`, `@testing-library/user-event@14.x`, `jsdom@31.x`, `@vitejs/plugin-react@6.x` | Fast and TS-native without Babel config. The existing 48 `node:test` cases port almost line for line (`describe/test/assert`). Jest would need extra TS/ESM setup. |
+| Unit and component tests | Vitest with React Testing Library on jsdom | `vitest@5.x` (5.1.2), `@testing-library/react@16.x`, `@testing-library/user-event@14.x`, `jsdom@31.x`, `@vitejs/plugin-react@6.x` | Fast and TS-native without Babel config. The existing 48 `node:test` cases port almost line for line (`describe/test/assert`). Jest would need extra TS/ESM setup. Vitest files are named `*.spec.ts`, because Node 22's `node --test` would also collect `*.test.ts` (§20). |
 | E2E and a11y | Playwright with `@axe-core/playwright` | `@playwright/test@1.x` (1.65.2), `@axe-core/playwright@4.x` | Runs the **built static export** under `/grok_bot_testing/`, which catches basePath and asset bugs that unit tests can't. It covers Chromium, WebKit and Firefox, emulates the 360px viewport, `prefers-color-scheme` and `prefers-reduced-motion`, and lets tests pre-seed `localStorage` with v0.1.0 data. |
 | Node | Node 24 LTS in CI (`engines: ">=22.12"`) | `.nvmrc` = 24 | Vitest 5 needs `^22.12 \|\| ^24`, and Next 16 needs `>=20.9`. The current workflow uses 22. |
 | Package manager | npm with a committed `package-lock.json`, `npm ci` in CI | — | No extra tooling |
@@ -266,10 +266,10 @@ Use exact patch versions in the lockfile. Renovate or Dependabot is optional and
 
 ## 13. CI and deploy
 
-**`ci.yml`** (replaces `.github/workflows/test.yml`; `node --test` would otherwise run against the new layout):
+**`ci.yml`** is added alongside `.github/workflows/test.yml`. `test.yml` stays until PR E, so the live v0.1.0 tests keep running (§20). Vitest files are `*.spec.ts`, so `test.yml`'s `node --test` keeps collecting only the v0.1.0 suite.
 - Triggers: `pull_request` and `push` to `main`. Permissions: `contents: read`.
 - Jobs:
-  - `checks`: `npm ci` → `npm run lint` → `npm run typecheck` (`tsc --noEmit`) → `npm test` (Vitest, with a coverage report and a gate of ≥ 90% lines on `lib/`) → `npm run build`. The `out/` artifact is uploaded for the next job.
+  - `checks`: `npm ci` → `npm run lint` → `npm run typecheck` (`tsc --noEmit`) → `npm test` (Vitest, with a coverage report and a gate of ≥ 90% lines on `lib/`) → `node --test "test/**/*.js"` (the v0.1.0 suite; `node --test test/` fails on Node 22/24 because it loads `test/` as a module, §20) → `npm run build`. The `out/` artifact is uploaded for the next job.
   - `e2e`: needs `checks`. It downloads `out/`, runs `npx playwright install --with-deps`, serves `out/` mounted at `/grok_bot_testing/` (a tiny static server script), and runs the Playwright and axe suites.
 
 **`deploy.yml`:**
@@ -321,11 +321,13 @@ Use exact patch versions in the lockfile. Renovate or Dependabot is optional and
 | Exit animation delays focus or announcement | A11y regression | State changes immediately; the animation is purely visual (§10) |
 | Dark-mode contrast | AA failure | axe in both themes, plus a manual contrast check of the tokens |
 
-## 17. Open questions (defaults are assumed unless Mohanakanna decides otherwise)
+## 17. Open questions
+
+Mohanakanna decided Q2 and Q3 on 2026-12-08, accepting the recommended defaults. For every other question, the default is assumed until Mohanakanna decides otherwise.
 
 1. **Q1: v0.2.0 milestone missing.** Our GitHub access can't create milestones. *Default:* Mohanakanna creates "v0.2.0" and attaches #19. Development doesn't wait on it.
-2. **Q2: #15 edge case A (unknown version).** *Default:* back up to `.unsupported-<stamp>` before the first overwrite (§6.4 A). **Needs a decision.**
-3. **Q3: #15 edge case B (dropped entries).** *Default:* truncate overlong title/owner, drop duplicate ids (keep the first), back up the raw payload once to `.dropped-<stamp>` when anything was changed (§6.4 B). **Needs a decision.**
+2. **Q2: #15 edge case A (unknown version).** **Decided 2026-12-08 by Mohanakanna:** back up unknown-version data to `.unsupported-<stamp>` before the first overwrite (§6.4 A).
+3. **Q3: #15 edge case B (dropped entries).** **Decided 2026-12-08 by Mohanakanna:** truncate overlong titles and owners, drop duplicate ids, and back up the raw payload once to `.dropped-<stamp>` (§6.4 B).
 4. **Q4: Storage format.** *Default:* keep writing `{version:1}` to `iopexTaskTracker.v1` with no migration (§6.2).
 5. **Q5: Theme toggle shape.** *Default:* three options, Light / Dark / System, saved under `iopexTaskTracker.theme`, defaulting to System. Alternative: a two-state toggle.
 6. **Q6: Backup clean-up.** Backup keys accumulate forever. *Default:* no clean-up in v0.2.0.
@@ -370,9 +372,9 @@ Sizes: S ≤ ½ day, M ≈ 1 day, L ≈ 2 days.
 
 | Order | Task | Size | Covers | Depends on |
 |---|---|---|---|---|
-| T1 | Scaffold Next 16 + TS 6 + ESLint at the repo root. `next.config.ts` (export, basePath, trailingSlash). Layout with title and lang. `ci.yml` (lint, typecheck, test, build) replacing `test.yml`, keeping a `node --test test/` step for the v0.1.0 files until PR E removes them. | M | P5, E1 (partial) | — |
+| T1 | Scaffold Next 16 + TS 6 + ESLint 9.39.5 at the repo root. `next.config.ts` (export, basePath, trailingSlash). Layout with title and lang. Add `ci.yml` (lint, typecheck, test, build) alongside `test.yml`. `test.yml` stays until PR E so the live v0.1.0 tests keep running. The v0.1.0 step in `ci.yml` is `node --test "test/**/*.js"` (§20). | M | P5, E1 (partial) | — |
 | T2 | `lib/domain.ts`, `lib/ids.ts`, `lib/storage.ts`: port the v0.1.0 logic and **port all 48 `node:test` cases to Vitest** with injected storage | L | P4, P6 | T1 |
-| T3 | Storage changes from §6.3/§6.4: unsupported/dropped backups, truncation, cross-tab guard. Unit tests. (Behind the Q2/Q3 decision; if the decision is "keep v0.1.0 behaviour", this shrinks to S.) | M | P6, #15 notes | T2 |
+| T3 | Storage changes from §6.3/§6.4: unsupported/dropped backups, truncation, cross-tab guard. Unit tests. Q2 and Q3 are decided, so this implements the §6.4 defaults. | M | P6, #15 notes | T2 |
 | T4 | `useTaskStore` + `TaskTrackerApp` + AddTaskForm + TaskList/TaskCard + Done/Delete + LiveAnnouncer + StorageNotice, with focus rules and the save-result announcements | L | P1–P4, #16.1–2 | T2 |
 | T5 | Filters + counts + empty states | S | #7.1–5 | T4 |
 | T6 | Overdue: `useToday`, the badge and styling | S | #6.1–3 | T4 |
@@ -393,3 +395,14 @@ Each PR targets `main`, lists the ACs it covers, and keeps CI green. The live si
 - In branch mode, the merged Next sources at the repo root are published as plain files too. This is harmless and contains no secrets.
 
 Total is roughly 8–9 developer-days.
+
+## 20. Implementation deviations (agreed)
+
+Developer raised these in PR A ([#21](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/21)), and Mohanakanna approved them. They set sequencing and pins for the build. The target behaviour in the sections above stays as written.
+
+- `test.yml` stays alongside the new `ci.yml` until PR E, so the live v0.1.0 tests keep running.
+- In PR A the ported domain functions keep in-place mutation, because the 48 ported tests assert it. They become immutable (return new arrays, per §5) in PR B together with `useTaskStore`.
+- `lib/mount.ts` ports the v0.1.0 DOM controller and is covered by 27 tests. The Next page doesn't use it, and it is removed in PR E.
+- ESLint is pinned at 9.39.5, because the plugins in `eslint-config-next@16.5.1` only support ESLint 9.
+- Vitest files are named `*.spec.ts`, because Node 22's `node --test` would also collect `*.test.ts`.
+- CI runs `node --test "test/**/*.js"`, because `node --test test/` fails on Node 22/24 (it loads `test/` as a module).
