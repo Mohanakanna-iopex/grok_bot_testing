@@ -153,8 +153,25 @@ legend {
   border-top: 1px solid var(--line);
 }
 
+.task-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  grid-column: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.task-done input {
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
 .task-body {
-  grid-column: 1 / -1;
+  grid-column: 2;
   min-width: 0;
 }
 

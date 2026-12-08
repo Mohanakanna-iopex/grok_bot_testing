@@ -1024,3 +1024,242 @@ test('a blocked store shows the notice and still keeps the task in memory', () =
   assert.equal(page.notice.hidden, false);
   assert.ok(warnings.includes('Task tracker storage is unavailable.'));
 });
+
+function findAction(node, action) {
+  const found = [];
+  const walk = (current) => {
+    if (!current) {
+      return;
+    }
+    if (typeof current.getAttribute === 'function' && current.getAttribute('data-action') === action) {
+      found.push(current);
+    }
+    for (const child of current.children || []) {
+      walk(child);
+    }
+  };
+  walk(node);
+  return found;
+}
+
+function rowOf(node) {
+  let current = node;
+  while (current) {
+    if (typeof current.getAttribute === 'function' && current.getAttribute('data-id')) {
+      return current;
+    }
+    current = current.parentNode;
+  }
+  return null;
+}
+
+function dispatchChange(page, box) {
+  for (const fn of page.list.listeners.change || []) {
+    fn({ target: box });
+  }
+}
+
+test('each task has a Done checkbox and a done task is visibly distinct', () => {
+  assert.match(css, /\.task\.is-done \.task-title\s*\{[^}]*text-decoration:\s*line-through/);
+  assert.match(css, /\.task\.is-done \.task-title\s*\{[^}]*color:\s*var\(--muted\)/);
+
+  const openTask = task({ id: 'open', title: 'Prepare Q1 report', done: false });
+  const doneTask = task({ id: 'done', title: 'File taxes', owner: 'Amir', done: true });
+  const store = memoryStorage({
+    [tracker.STORAGE_KEY]: JSON.stringify({ version: 1, tasks: [openTask, doneTask] }),
+  });
+  const page = createPage({ storage: store });
+  const rows = page.list.children;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].className, 'task');
+  assert.equal(rows[1].className, 'task is-done');
+
+  const boxes = findAction(page.list, 'toggle-done');
+  assert.equal(boxes.length, 2);
+  for (const box of boxes) {
+    assert.equal(box.tagName, 'INPUT');
+    assert.equal(box.type, 'checkbox');
+    assert.equal(box.getAttribute('type'), 'checkbox');
+    assert.equal(box.getAttribute('disabled'), null);
+    assert.equal(box.hidden, false);
+    assert.equal(box.parentNode.className, 'task-done');
+  }
+  assert.equal(boxes[0].checked, false);
+  assert.equal(boxes[1].checked, true);
+  assert.deepEqual(
+    findAll(page.list, 'task-done-text').map((node) => node.textContent),
+    ['Done', 'Done'],
+  );
+  assert.deepEqual(
+    findAll(page.list, 'task-done-text').map((node) => node.getAttribute('aria-hidden')),
+    ['true', 'true'],
+  );
+  assert.deepEqual(
+    findAll(page.list, 'task-done-name').map((node) => node.textContent),
+    ['Mark "Prepare Q1 report" as done', 'Mark "File taxes" as done'],
+  );
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['Prepare Q1 report', 'File taxes'],
+  );
+});
+
+test('checking Done marks the task, saves it, and keeps focus on that checkbox', () => {
+  const store = memoryStorage();
+  const page = createPage({ storage: store });
+  page.title.value = 'Prepare Q1 report';
+  page.owner.value = 'Priya';
+  page.due.value = '2026-12-15';
+  page.submit();
+  page.title.value = 'File taxes';
+  page.owner.value = 'Amir';
+  page.due.value = '2026-04-01';
+  page.submit();
+
+  const before = findAction(page.list, 'toggle-done');
+  assert.equal(before.length, 2);
+  assert.equal(before[1].checked, false);
+  before[1].checked = true;
+  page.doc.activeElement = before[1];
+  dispatchChange(page, before[1]);
+
+  assert.equal(page.list.children.length, 2);
+  assert.equal(page.list.children[0].className, 'task');
+  assert.equal(page.list.children[1].className, 'task is-done');
+  assert.equal(rowOf(before[1]).parentNode, null);
+  const after = findAction(page.list, 'toggle-done');
+  assert.equal(after[0].checked, false);
+  assert.equal(after[1].checked, true);
+  assert.equal(page.doc.activeElement, after[1]);
+  assert.equal(rowOf(page.doc.activeElement).getAttribute('data-id'), page.list.children[1].getAttribute('data-id'));
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['Prepare Q1 report', 'File taxes'],
+  );
+  assert.equal(page.title.value, '');
+  assert.equal(page.empty.hidden, true);
+
+  const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
+  assert.equal(saved.version, 1);
+  assert.equal(saved.tasks[0].done, false);
+  assert.equal(saved.tasks[0].title, 'Prepare Q1 report');
+  assert.equal(saved.tasks[0].owner, 'Priya');
+  assert.equal(saved.tasks[0].dueDate, '2026-12-15');
+  assert.equal(saved.tasks[1].done, true);
+  assert.equal(saved.tasks[1].title, 'File taxes');
+  assert.equal(saved.tasks[1].owner, 'Amir');
+  assert.equal(saved.tasks[1].dueDate, '2026-04-01');
+  assert.deepEqual(Object.keys(page.store.data), [tracker.STORAGE_KEY]);
+
+  const reloaded = createPage({ storage: store });
+  assert.equal(reloaded.list.children[0].className, 'task');
+  assert.equal(reloaded.list.children[1].className, 'task is-done');
+  assert.equal(findAction(reloaded.list, 'toggle-done')[0].checked, false);
+  assert.equal(findAction(reloaded.list, 'toggle-done')[1].checked, true);
+  assert.equal(findAll(reloaded.list, 'task-title')[0].textContent, 'Prepare Q1 report');
+  assert.equal(findAll(reloaded.list, 'task-title')[1].textContent, 'File taxes');
+});
+
+test('unchecking Done reopens the task and the open state survives reload', () => {
+  const stored = task({ id: 'a', title: 'Prepare Q1 report', done: true });
+  const other = task({ id: 'b', title: 'File taxes', done: false });
+  const store = memoryStorage({
+    [tracker.STORAGE_KEY]: JSON.stringify({ version: 1, tasks: [stored, other] }),
+  });
+  const page = createPage({ storage: store });
+  const boxes = findAction(page.list, 'toggle-done');
+  boxes[0].checked = false;
+  dispatchChange(page, boxes[0]);
+
+  assert.equal(page.list.children[0].className, 'task');
+  assert.equal(page.list.children[1].className, 'task');
+  const after = findAction(page.list, 'toggle-done');
+  assert.equal(after[0].checked, false);
+  assert.equal(after[1].checked, false);
+  assert.equal(page.doc.activeElement, after[0]);
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['Prepare Q1 report', 'File taxes'],
+  );
+
+  const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
+  assert.equal(saved.tasks[0].done, false);
+  assert.equal(saved.tasks[1].done, false);
+  assert.equal(saved.tasks[0].id, 'a');
+  assert.equal(saved.tasks[1].id, 'b');
+
+  const reloaded = createPage({ storage: store });
+  assert.equal(reloaded.list.children[0].className, 'task');
+  assert.equal(findAction(reloaded.list, 'toggle-done')[0].checked, false);
+  assert.equal(findAll(reloaded.list, 'task-done-name')[0].textContent, 'Mark "Prepare Q1 report" as done');
+});
+
+test('the Done name keeps user text as text, and a stray change does not save', () => {
+  const page = createPage();
+  page.title.value = '<img src=x onerror=alert(1)>';
+  page.owner.value = '<script>alert(1)</script>';
+  page.due.value = '2026-12-20';
+  page.submit();
+
+  assert.equal(
+    findAll(page.list, 'task-done-name')[0].textContent,
+    'Mark "<img src=x onerror=alert(1)>" as done',
+  );
+  assert.equal(findAll(page.list, 'task-title')[0].textContent, '<img src=x onerror=alert(1)>');
+  assert.equal(page.list.children[0].className, 'task');
+  const savedBefore = page.store.data[tracker.STORAGE_KEY];
+
+  dispatchChange(page, { checked: true });
+  dispatchChange(page, {
+    checked: true,
+    parentNode: null,
+    getAttribute(name) {
+      if (name === 'data-action') {
+        return 'toggle-done';
+      }
+      if (name === 'data-id') {
+        return 'missing';
+      }
+      return null;
+    },
+  });
+
+  assert.equal(page.list.children[0].className, 'task');
+  assert.equal(findAction(page.list, 'toggle-done')[0].checked, false);
+  assert.equal(page.store.data[tracker.STORAGE_KEY], savedBefore);
+  assert.equal(JSON.parse(savedBefore).tasks[0].done, false);
+});
+
+test('marking done still shows the task when storage cannot be written', () => {
+  const blocked = {
+    getItem() {
+      throw new Error('blocked');
+    },
+    setItem() {
+      throw new Error('blocked');
+    },
+  };
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (message) => warnings.push(message);
+  let page;
+  try {
+    page = createPage({ storage: blocked });
+    page.title.value = 'File taxes';
+    page.owner.value = 'Amir';
+    page.due.value = '2026-04-01';
+    page.submit();
+    const box = findAction(page.list, 'toggle-done')[0];
+    box.checked = true;
+    dispatchChange(page, box);
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(page.list.children.length, 1);
+  assert.equal(page.list.children[0].className, 'task is-done');
+  assert.equal(findAction(page.list, 'toggle-done')[0].checked, true);
+  assert.equal(findAll(page.list, 'task-title')[0].textContent, 'File taxes');
+  assert.equal(page.notice.hidden, false);
+  assert.equal(page.notice.textContent, "Tasks can't be saved in this browser.");
+  assert.ok(warnings.includes('Task tracker storage is unavailable.'));
+});

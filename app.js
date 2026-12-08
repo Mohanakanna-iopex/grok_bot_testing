@@ -465,6 +465,54 @@
     };
   }
 
+  function taskIdFromNode(node) {
+    let current = node;
+    while (current) {
+      if (typeof current.getAttribute === 'function') {
+        const id = current.getAttribute('data-id');
+        if (id) {
+          return id;
+        }
+      }
+      current = current.parentNode;
+    }
+    return '';
+  }
+
+  function findByAction(root, action) {
+    const stack = [root];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node) {
+        continue;
+      }
+      if (typeof node.getAttribute === 'function' && node.getAttribute('data-action') === action) {
+        return node;
+      }
+      const children = node.children;
+      if (!children) {
+        continue;
+      }
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        stack.push(children[i]);
+      }
+    }
+    return null;
+  }
+
+  function rowById(list, id) {
+    if (!list || !list.children) {
+      return null;
+    }
+    for (let i = 0; i < list.children.length; i += 1) {
+      const row = list.children[i];
+      if (row && typeof row.getAttribute === 'function' && row.getAttribute('data-id') === id) {
+        return row;
+      }
+    }
+    return null;
+  }
+
   function labeledValue(doc, parent, label, className, value) {
     const caption = doc.createElement('span');
     caption.className = 'visually-hidden';
@@ -476,9 +524,35 @@
     parent.appendChild(text);
   }
 
+  function createDoneControl(doc, task) {
+    const label = doc.createElement('label');
+    label.className = 'task-done';
+
+    const checkbox = doc.createElement('input');
+    checkbox.className = 'task-done-input';
+    checkbox.type = 'checkbox';
+    checkbox.checked = task.done === true;
+    checkbox.setAttribute('type', 'checkbox');
+    checkbox.setAttribute('data-action', 'toggle-done');
+
+    const name = doc.createElement('span');
+    name.className = 'task-done-name visually-hidden';
+    name.textContent = 'Mark "' + task.title + '" as done';
+
+    const visible = doc.createElement('span');
+    visible.className = 'task-done-text';
+    visible.setAttribute('aria-hidden', 'true');
+    visible.textContent = 'Done';
+
+    label.appendChild(checkbox);
+    label.appendChild(name);
+    label.appendChild(visible);
+    return label;
+  }
+
   function createTaskRow(doc, task) {
     const item = doc.createElement('li');
-    item.className = 'task';
+    item.className = task.done ? 'task is-done' : 'task';
     item.setAttribute('data-id', task.id);
 
     const body = doc.createElement('div');
@@ -496,12 +570,13 @@
 
     body.appendChild(title);
     body.appendChild(meta);
+    item.appendChild(createDoneControl(doc, task));
     item.appendChild(body);
     return item;
   }
 
-  // mount() loads saved tasks before the first render and saves after a successful add.
-  // Mark done and delete call the same save once those controls exist (#3, #4).
+  // mount() loads saved tasks before the first render and saves after a successful add
+  // or after Done is checked or unchecked. Delete will call the same save (#4).
   function mount(doc, options) {
     const settings = options && typeof options === 'object' ? options : {};
     const storage = settings.storage;
@@ -642,6 +717,45 @@
 
     if (!loaded.available || state.keepStoredRaw) {
       setStorageNotice(true);
+    }
+
+    function focusDoneControl(id) {
+      const row = rowById(list, id);
+      const control = row ? findByAction(row, 'toggle-done') : null;
+      if (control && typeof control.focus === 'function') {
+        control.focus();
+      }
+    }
+
+    // Checking Done sets done true; unchecking reopens the task. Save, then
+    // rebuild the row so the strikethrough matches the box. Focus returns to that
+    // checkbox because render replaces the control the keyboard was on.
+    function onTaskListChange(event) {
+      const target = event && event.target;
+      if (!target || typeof target.getAttribute !== 'function' || target.getAttribute('data-action') !== 'toggle-done') {
+        return;
+      }
+      const id = taskIdFromNode(target);
+      if (!id) {
+        return;
+      }
+      const done = target.checked === true;
+      if (!toggleDone(state.tasks, id, done)) {
+        render();
+        focusDoneControl(id);
+        return;
+      }
+      // Same rule as add: a corrupt payload that could not be backed up stays put.
+      if (!state.keepStoredRaw) {
+        state.safeToSave = true;
+      }
+      persistTasks();
+      render();
+      focusDoneControl(id);
+    }
+
+    if (list && typeof list.addEventListener === 'function') {
+      list.addEventListener('change', onTaskListChange);
     }
 
     render();
