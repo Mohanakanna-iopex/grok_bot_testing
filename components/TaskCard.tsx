@@ -1,44 +1,82 @@
 'use client';
 
-import type { MouseEvent, RefCallback } from 'react';
+import { useRef, type ChangeEvent, type MouseEvent, type RefCallback } from 'react';
 import type { Task } from '../lib/domain';
+import { OverdueBadge } from './OverdueBadge';
 import styles from './task-tracker.module.css';
 
 type TaskCardProps = {
   task: Task;
+  overdue: boolean;
   doneRef: RefCallback<HTMLInputElement>;
   deleteRef: RefCallback<HTMLButtonElement>;
-  onToggle: (id: string, done: boolean) => void;
+  onToggle: (id: string, done: boolean, detail: number) => void;
   onDelete: (id: string, event: MouseEvent<HTMLButtonElement>) => void;
 };
 
-export function TaskCard({ task, doneRef, deleteRef, onToggle, onDelete }: TaskCardProps) {
+export function TaskCard({ task, overdue, doneRef, deleteRef, onToggle, onDelete }: TaskCardProps) {
+  const clickDetail = useRef(0);
   const doneName = 'Mark "' + task.title + '" as done';
   const deleteName = 'Delete task ' + task.title;
+
+  function rememberClick(event: MouseEvent<HTMLElement>) {
+    clickDetail.current = event.detail;
+    if (event.detail <= 1) {
+      return;
+    }
+    event.preventDefault();
+    const input =
+      event.currentTarget instanceof HTMLInputElement
+        ? event.currentTarget
+        : event.currentTarget.querySelector('input');
+    if (!input) {
+      return;
+    }
+    const done = task.done;
+    // The checkbox flips before this listener. Restoring it here can be undone
+    // by the click's canceled activation, so put the controlled value back
+    // after the click finishes and before the next paint.
+    queueMicrotask(() => {
+      input.checked = done;
+    });
+  }
+
+  function handleChange(event: ChangeEvent<HTMLInputElement>) {
+    const detail = clickDetail.current;
+    clickDetail.current = 0;
+    onToggle(task.id, event.target.checked, detail);
+  }
+  const cardClass = overdue ? styles.task + ' ' + styles.taskOverdue : task.done ? styles.taskDone : styles.task;
+  const titleClass = overdue ? styles.titleOverdue : task.done ? styles.titleDone : styles.title;
   return (
-    <li className={task.done ? styles.taskDone : styles.task} data-id={task.id}>
-      <label className={styles.doneLabel}>
+    <li className={cardClass} data-id={task.id} data-overdue={overdue ? 'true' : 'false'}>
+      <label className={styles.doneLabel} onClickCapture={rememberClick}>
         <input
           ref={doneRef}
           className={styles.doneInput}
           type="checkbox"
           checked={task.done}
           data-action="toggle-done"
-          onChange={(event) => {
-            onToggle(task.id, event.target.checked);
-          }}
+          onClickCapture={rememberClick}
+          onChange={handleChange}
         />
         <span className={styles.visuallyHidden}>{doneName}</span>
         <span aria-hidden="true">Done</span>
       </label>
       <div className={styles.body}>
-        <p className={task.done ? styles.titleDone : styles.title}>{task.title}</p>
+        <p className={titleClass}>{task.title}</p>
         <p className={styles.meta}>
           <span className={styles.visuallyHidden}>Owner </span>
           <span className={styles.owner}>{task.owner}</span>
           {' · '}
           <span className={styles.visuallyHidden}>Due </span>
-          <span className={styles.due}>{task.dueDate}</span>
+          <span className={overdue ? styles.dueOverdue : styles.due}>{task.dueDate}</span>
+          {overdue ? (
+            <>
+              {' '}
+              <OverdueBadge />
+            </>
+          ) : null}
         </p>
       </div>
       <button
