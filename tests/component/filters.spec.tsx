@@ -126,7 +126,7 @@ test('#7.4 Done shows only done tasks, and an empty Done list says so', () => {
   expect(screen.queryByText('Prepare Q1 report')).toBeNull();
   expect(document.getElementById('empty-state')?.hidden).toBe(false);
   expect(document.getElementById('empty-state')?.textContent).toBe('No done tasks.');
-  expect(document.getElementById('task-counts')?.textContent).toBe('1 tasks · 1 open · 0 done');
+  expect(document.getElementById('task-counts')?.textContent).toBe('1 task · 1 open · 0 done');
 });
 
 test('#7.5 All shows every task again', () => {

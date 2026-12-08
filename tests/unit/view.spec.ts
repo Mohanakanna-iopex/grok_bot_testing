@@ -35,8 +35,12 @@ test('countTasks and the counts line follow the v1 wording', () => {
   ];
   assert.deepEqual(countTasks(tasks), { total: 3, open: 1, done: 2 });
   assert.equal(formatTaskCounts(countTasks(tasks)), '3 tasks · 1 open · 2 done');
-  assert.equal(formatTaskCounts(countTasks([task()])), '1 tasks · 1 open · 0 done');
-  assert.equal(formatTaskCounts(countTasks([])), '0 tasks · 0 open · 0 done');
+});
+
+test('formatTaskCounts pluralizes the total for 0, 1, and 2', () => {
+  assert.equal(formatTaskCounts({ total: 0, open: 0, done: 0 }), '0 tasks · 0 open · 0 done');
+  assert.equal(formatTaskCounts({ total: 1, open: 1, done: 0 }), '1 task · 1 open · 0 done');
+  assert.equal(formatTaskCounts({ total: 2, open: 1, done: 1 }), '2 tasks · 1 open · 1 done');
 });
 
 test('matchesFilter treats an unknown value as all', () => {

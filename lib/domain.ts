@@ -238,9 +238,10 @@ export function countTasks(tasks: readonly Task[] | null | undefined): TaskCount
   return { total: tasks.length, open: tasks.length - done, done };
 }
 
-// The counts line always uses this shape, including for 0 and 1: "3 tasks · 1 open · 2 done".
+// Total is pluralized. Open and done stay bare numbers: "1 task · 1 open · 0 done".
 export function formatTaskCounts(counts: TaskCounts): string {
-  return counts.total + ' tasks · ' + counts.open + ' open · ' + counts.done + ' done';
+  const tasks = counts.total === 1 ? 'task' : 'tasks';
+  return counts.total + ' ' + tasks + ' · ' + counts.open + ' open · ' + counts.done + ' done';
 }
 
 // Unknown filters match everything, the same rule as filterTasks.
