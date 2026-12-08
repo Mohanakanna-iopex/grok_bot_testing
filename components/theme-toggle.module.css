@@ -42,4 +42,10 @@
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+
+  .option[aria-pressed='true']:focus-visible {
+    forced-color-adjust: none;
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
 }

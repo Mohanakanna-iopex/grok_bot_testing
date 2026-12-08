@@ -428,8 +428,32 @@ test('the exported page runs under the meta CSP', async ({ page }) => {
   for (const item of assets) {
     const path = item.split(' ')[1];
     expect(path.startsWith('/grok_bot_testing/')).toBe(true);
-    expect(path.includes('://')).toBe(false);
   }
+  const sameOrigin = await page.evaluate(() => {
+    const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+    const matches: boolean[] = [];
+    if (!meta || !meta.parentElement) {
+      return matches;
+    }
+    for (const child of meta.parentElement.children) {
+      if (child === meta) {
+        break;
+      }
+      let raw = '';
+      if (child instanceof HTMLLinkElement && (child.rel === 'stylesheet' || child.rel === 'preload')) {
+        raw = child.getAttribute('href') || '';
+      } else if (child instanceof HTMLScriptElement) {
+        raw = child.getAttribute('src') || '';
+      }
+      if (!raw) {
+        continue;
+      }
+      matches.push(new URL(raw, location.href).origin === location.origin);
+    }
+    return matches;
+  });
+  expect(sameOrigin).toHaveLength(8);
+  expect(sameOrigin.every(Boolean)).toBe(true);
 });
 
 test('forced colors keep open titles clear and selected controls visible', async ({ page }) => {
@@ -445,10 +469,12 @@ test('forced colors keep open titles clear and selected controls visible', async
   await expect(page.locator('[data-id="done"] p').first()).toHaveCSS('text-decoration-line', 'line-through');
 
   await page.getByRole('radio', { name: 'Open' }).check();
-  await expect(controlCue(page.locator('label').filter({ has: page.getByRole('radio', { name: 'Open' }) }))).resolves.toBe(true);
-  await expect(
-    controlCue(page.getByRole('button', { name: 'System' })),
-  ).resolves.toBe(true);
+  const filter = page.locator('label').filter({ has: page.getByRole('radio', { name: 'Open' }) });
+  const theme = page.getByRole('button', { name: 'System' });
+  await expectSelectedOutline(page, filter);
+  await expectSelectedOutline(page, theme);
+  await expectFocusOutlineDiffers(page, page.getByRole('radio', { name: 'Open' }), filter);
+  await expectFocusOutlineDiffers(page, theme, theme);
 
   const border = await page.getByRole('button', { name: 'Add task' }).evaluate((element) => {
     const style = getComputedStyle(element);
@@ -458,25 +484,89 @@ test('forced colors keep open titles clear and selected controls visible', async
   expect(border.line).not.toBe('none');
 });
 
-async function controlCue(locator: ReturnType<Page['locator']>): Promise<boolean> {
-  return locator.evaluate((element) => {
-    const selected = getComputedStyle(element);
-    const group = element.parentElement;
-    const other = group
-      ? [...group.children].find((child) => child !== element && child instanceof HTMLElement)
-      : null;
-    const sibling = other instanceof HTMLElement ? getComputedStyle(other) : null;
-    const border =
-      selected.borderTopStyle !== 'none' &&
-      selected.borderTopWidth !== '0px' &&
-      (!sibling || selected.borderTopColor !== sibling.borderTopColor || selected.borderTopWidth !== sibling.borderTopWidth);
-    const outline = selected.outlineStyle !== 'none' && selected.outlineWidth !== '0px';
-    const system =
-      /highlight|canvas|buttontext|linktext/i.test(selected.backgroundColor + selected.color + selected.outlineColor) ||
-      (sibling !== null &&
-        (selected.backgroundColor !== sibling.backgroundColor || selected.color !== sibling.color));
-    return border || outline || system;
+type OutlineReading = {
+  color: string;
+  style: string;
+  width: string;
+  offset: string;
+};
+
+async function systemColors(page: Page): Promise<{ highlight: string; canvasText: string }> {
+  return page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.forcedColorAdjust = 'none';
+    probe.style.backgroundColor = 'Highlight';
+    probe.style.color = 'CanvasText';
+    document.body.appendChild(probe);
+    const style = getComputedStyle(probe);
+    const colors = { highlight: style.backgroundColor, canvasText: style.color };
+    probe.remove();
+    return colors;
   });
+}
+
+async function readOutline(locator: ReturnType<Page['locator']>): Promise<OutlineReading> {
+  return locator.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      color: style.outlineColor,
+      style: style.outlineStyle,
+      width: style.outlineWidth,
+      offset: style.outlineOffset,
+    };
+  });
+}
+
+async function expectSelectedOutline(page: Page, locator: ReturnType<Page['locator']>): Promise<void> {
+  await page.evaluate(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      active.blur();
+    }
+  });
+  const colors = await systemColors(page);
+  const outline = await readOutline(locator);
+  expect(outline).toEqual({
+    color: colors.highlight,
+    style: 'solid',
+    width: '2px',
+    offset: '-2px',
+  });
+}
+
+async function focusWithRing(page: Page, target: ReturnType<Page['locator']>): Promise<void> {
+  await target.evaluate((element) => {
+    const focusable =
+      element instanceof HTMLInputElement || element instanceof HTMLButtonElement
+        ? element
+        : element.querySelector('input, button');
+    const node = focusable instanceof HTMLElement ? focusable : element;
+    node.focus({ focusVisible: true });
+  });
+}
+
+async function expectFocusOutlineDiffers(
+  page: Page,
+  focusTarget: ReturnType<Page['locator']>,
+  painted: ReturnType<Page['locator']>,
+): Promise<void> {
+  await page.evaluate(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      active.blur();
+    }
+  });
+  const resting = await readOutline(painted);
+  await focusWithRing(page, focusTarget);
+  const colors = await systemColors(page);
+  const focused = await readOutline(painted);
+  expect(focused).toEqual({
+    color: colors.canvasText,
+    style: 'solid',
+    width: '2px',
+    offset: '2px',
+  });
+  expect(focused).not.toEqual(resting);
 }
 
 test('a Done double-click keeps focus on the checkbox the first click moved to', async ({ page }) => {

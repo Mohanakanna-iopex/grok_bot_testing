@@ -436,6 +436,12 @@
     outline-offset: -2px;
   }
 
+  .choice:has(input:focus-visible) {
+    forced-color-adjust: none;
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+
   .formGrid button {
     border-color: ButtonText;
   }
