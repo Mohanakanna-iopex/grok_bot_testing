@@ -76,8 +76,10 @@ test('#6 overdue is red text plus an Overdue badge, and due today, later, or don
   expect(late.className).toContain(styles.taskOverdue);
   expect(late.querySelector('p')?.className).toContain(styles.titleOverdue);
   expect(screen.getByText('2026-12-07').className).toContain(styles.dueOverdue);
-  expect(late.textContent).toContain('Overdue');
+  expect(late.textContent).toContain('2026-12-07 Overdue');
+  expect(late.textContent).not.toMatch(/2026-12-07Overdue/);
   expect(late.querySelector('.' + styles.badge)?.textContent).toBe('Overdue');
+  expect(late.querySelector('.' + styles.badge)?.className).toContain(styles.badge);
 
   const today = row('Due today');
   expect(today.getAttribute('data-overdue')).toBe('false');

@@ -104,7 +104,12 @@ export function TaskTrackerApp({ storage, now, clock, onRefCaches }: TaskTracker
     }
   });
 
-  function handleToggle(id: string, done: boolean) {
+  function handleToggle(id: string, done: boolean, detail = 0) {
+    // A double-click's second click lands on the row that moved up under the
+    // pointer once the filter hides the first row. Keyboard activation reports detail 0.
+    if (detail > 1) {
+      return;
+    }
     const neighbors = adjacentTaskIds(filterTasks(store.tasks, filter), id);
     const result = store.toggle(id, done);
     if (!result.ok) {

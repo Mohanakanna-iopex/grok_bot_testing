@@ -79,5 +79,6 @@ test('overdue styling uses text colour and a left border, not colour alone', () 
   const css = fs.readFileSync(path.join(root, 'components/task-tracker.module.css'), 'utf8');
   assert.match(css, /\.titleOverdue,\s*\.dueOverdue,\s*\.badge\s*\{[^}]*color:\s*#b00020/);
   assert.match(css, /\.taskOverdue\s*\{[^}]*border-left:\s*4px solid #b00020/);
+  assert.match(css, /\.badge\s*\{[^}]*margin-left:\s*0\.5rem/);
   assert.match(css, /\.choice\s*\{[^}]*min-width:\s*2\.75rem;\s*min-height:\s*2\.75rem/);
 });

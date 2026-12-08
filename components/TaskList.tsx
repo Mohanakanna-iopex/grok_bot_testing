@@ -11,7 +11,7 @@ type TaskListProps = {
   ready: boolean;
   doneRef: (id: string) => RefCallback<HTMLInputElement>;
   deleteRef: (id: string) => RefCallback<HTMLButtonElement>;
-  onToggle: (id: string, done: boolean) => void;
+  onToggle: (id: string, done: boolean, detail: number) => void;
   onDelete: (id: string, event: MouseEvent<HTMLButtonElement>) => void;
 };
 

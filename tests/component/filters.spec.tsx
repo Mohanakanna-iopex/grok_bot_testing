@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import { TaskTrackerApp } from '../../components/TaskTrackerApp';
 import type { Task } from '../../lib/domain';
@@ -261,4 +261,72 @@ test('delete under a filter moves focus to the next visible Delete button', () =
   expect(screen.queryByText('Prepare Q1 report')).toBeNull();
   expect(screen.queryByText('File taxes')).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete task Book the offsite' }));
+});
+
+function doneBox(title: string): HTMLInputElement {
+  return screen.getByRole('checkbox', { name: 'Mark "' + title + '" as done' }) as HTMLInputElement;
+}
+
+function storedDone(store: MemoryStore): Array<[string, boolean]> {
+  const saved = JSON.parse(store.data[STORAGE_KEY]) as { tasks: Task[] };
+  return saved.tasks.map((item) => [item.id, item.done]);
+}
+
+function fourTasks(done: boolean): Task[] {
+  return ['A', 'B', 'C', 'D'].map((id, index) => task({ id, title: id, done, createdAt: index + 1 }));
+}
+
+test('a detail 2 click under Open does not toggle the task that moved under the pointer', async () => {
+  const store = memoryStorage({ [STORAGE_KEY]: envelope(fourTasks(false)) });
+  render(<TaskTrackerApp storage={store} />);
+  fireEvent.click(radio('Open'));
+  fireEvent.click(doneBox('B'), { detail: 1 });
+  fireEvent.click(doneBox('C'), { detail: 2 });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.queryByText('B')).toBeNull();
+  expect(doneBox('A').checked).toBe(false);
+  expect(doneBox('C').checked).toBe(false);
+  expect(doneBox('D').checked).toBe(false);
+  expect(storedDone(store)).toEqual([
+    ['A', false],
+    ['B', true],
+    ['C', false],
+    ['D', false],
+  ]);
+});
+
+test('a detail 2 click under Done does not toggle the task that moved under the pointer', async () => {
+  const store = memoryStorage({ [STORAGE_KEY]: envelope(fourTasks(true)) });
+  render(<TaskTrackerApp storage={store} />);
+  fireEvent.click(radio('Done'));
+  const labelB = doneBox('B').closest('label');
+  const labelC = doneBox('C').closest('label');
+  if (!labelB || !labelC) {
+    throw new Error('missing Done label');
+  }
+  fireEvent.click(labelB, { detail: 1 });
+  fireEvent.click(labelC, { detail: 2 });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.queryByText('B')).toBeNull();
+  expect(doneBox('A').checked).toBe(true);
+  expect(doneBox('C').checked).toBe(true);
+  expect(doneBox('D').checked).toBe(true);
+  expect(storedDone(store)).toEqual([
+    ['A', true],
+    ['B', false],
+    ['C', true],
+    ['D', true],
+  ]);
+});
+
+test('a detail 0 click still marks a task done', () => {
+  const store = memoryStorage({ [STORAGE_KEY]: envelope([task({ id: 'A', title: 'A', done: false })]) });
+  render(<TaskTrackerApp storage={store} />);
+  fireEvent.click(doneBox('A'), { detail: 0 });
+  expect(doneBox('A').checked).toBe(true);
+  expect(storedDone(store)).toEqual([['A', true]]);
 });
