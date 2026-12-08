@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const test = require('node:test');
+const { mock, test } = require('node:test');
 
 const tracker = require('../app.js');
 
@@ -574,9 +574,6 @@ test('a valid submit adds the task in insertion order and resets the form', asyn
   page.title.value = '';
   page.owner.value = 'Priya';
   page.due.value = '2026-12-20';
-  for (const fn of page.form.listeners.input) {
-    fn({});
-  }
   page.submit();
   await nextTask();
   assert.equal(page.list.children.length, 2);
@@ -584,12 +581,14 @@ test('a valid submit adds the task in insertion order and resets the form', asyn
   assert.equal(page.status.textContent, '');
 });
 
-test('a second submit of the untouched reset form keeps the added task and the announcement', async () => {
+test('a second submit inside the repeat window keeps the task and returns focus to Title', async () => {
   const page = createPage();
   page.title.value = 'File taxes';
   page.owner.value = 'Amir';
   page.due.value = '2026-04-01';
   page.submit();
+  const button = { id: 'add-task' };
+  page.doc.activeElement = button;
   page.submit();
   await nextTask();
 
@@ -599,20 +598,47 @@ test('a second submit of the untouched reset form keeps the added task and the a
   assert.equal(page.ownerError.hidden, true);
   assert.equal(page.dueError.hidden, true);
   assert.equal(page.title.getAttribute('aria-invalid'), null);
+  assert.equal(page.doc.activeElement, page.title);
   assert.equal(page.status.textContent, 'Task added');
   await nextTask();
   assert.equal(page.status.textContent, 'Task added');
+});
 
-  page.title.value = 'x';
-  for (const fn of page.form.listeners.input) {
-    fn({});
+test('an empty submit after the repeat window shows the required errors', async () => {
+  mock.timers.enable({ apis: ['Date'] });
+  mock.timers.setTime(1_000_000);
+  try {
+    const page = createPage();
+    page.title.value = 'Single';
+    page.owner.value = 'Asha';
+    page.due.value = '2026-12-20';
+    page.submit();
+
+    const button = { id: 'add-task' };
+    page.doc.activeElement = button;
+    mock.timers.tick(499);
+    page.submit();
+    assert.equal(page.list.children.length, 1);
+    assert.equal(page.titleError.hidden, true);
+    assert.equal(page.doc.activeElement, page.title);
+
+    page.doc.activeElement = button;
+    mock.timers.tick(1);
+    page.submit();
+    await nextTask();
+    assert.equal(page.list.children.length, 1);
+    assert.equal(page.titleError.hidden, false);
+    assert.equal(page.titleError.textContent, 'Enter a title.');
+    assert.equal(page.ownerError.textContent, 'Enter an owner.');
+    assert.equal(page.dueError.textContent, 'Choose a due date.');
+    assert.equal(page.title.getAttribute('aria-invalid'), 'true');
+    assert.equal(page.owner.getAttribute('aria-invalid'), 'true');
+    assert.equal(page.due.getAttribute('aria-invalid'), 'true');
+    assert.equal(page.doc.activeElement, page.title);
+    assert.equal(page.status.textContent, '');
+  } finally {
+    mock.timers.reset();
   }
-  page.title.value = '';
-  page.submit();
-  assert.equal(page.list.children.length, 1);
-  assert.equal(page.titleError.textContent, 'Enter a title.');
-  assert.equal(page.ownerError.textContent, 'Enter an owner.');
-  assert.equal(page.dueError.textContent, 'Choose a due date.');
 });
 
 test('adding a task does not read or write localStorage', () => {

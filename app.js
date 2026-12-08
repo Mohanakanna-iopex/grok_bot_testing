@@ -508,10 +508,16 @@
 
     // Inline errors cover every invalid field, including empty ones.
     form.noValidate = true;
-    let ignoreUntouchedEmptySubmit = false;
-    form.addEventListener('input', function () {
-      ignoreUntouchedEmptySubmit = false;
-    });
+    const repeatSubmitWindowMs = 500;
+    let ignoreEmptyUntil = 0;
+
+    function focusTitle() {
+      const titleInput = doc.getElementById('task-title');
+      if (titleInput && typeof titleInput.focus === 'function') {
+        titleInput.focus();
+      }
+    }
+
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       const values = {
@@ -519,28 +525,28 @@
         owner: fieldValue('task-owner'),
         dueDate: fieldValue('task-due'),
       };
+      const allEmpty = values.title.trim() === '' && values.owner.trim() === '' && values.dueDate.trim() === '';
       // A double-click or second Enter lands after reset, with every field empty.
-      if (ignoreUntouchedEmptySubmit && values.title.trim() === '' && values.owner.trim() === '' && values.dueDate.trim() === '') {
+      // The window is short so a later empty submit still shows the inline errors.
+      if (allEmpty && Date.now() < ignoreEmptyUntil) {
+        focusTitle();
         return;
       }
       const result = applyAddSubmission(state.tasks, values);
       showErrors(result.errors);
       if (!result.ok) {
-        ignoreUntouchedEmptySubmit = false;
+        ignoreEmptyUntil = 0;
         announce('');
         return;
       }
-      ignoreUntouchedEmptySubmit = true;
+      ignoreEmptyUntil = Date.now() + repeatSubmitWindowMs;
       // #5 calls saveTasks(state.tasks) here, before render.
       render();
       if (typeof form.reset === 'function') {
         form.reset();
       }
       announce(result.announcement);
-      const titleInput = doc.getElementById('task-title');
-      if (titleInput && typeof titleInput.focus === 'function') {
-        titleInput.focus();
-      }
+      focusTitle();
     });
   }
 
