@@ -182,6 +182,39 @@ test('toggleDone flips or sets done, and deleteTask removes by id', () => {
   assert.deepEqual(tasks.map((item) => item.id), ['b']);
 });
 
+test('deleteTask removes by id, ignores an unknown id, and keeps insertion order', () => {
+  const first = task({ id: 'a', title: 'First', createdAt: 1 });
+  const second = task({ id: 'b', title: 'Second', createdAt: 2 });
+  const third = task({ id: 'c', title: 'Third', createdAt: 3 });
+  const tasks = [first, second, third];
+
+  assert.equal(tracker.deleteTask(tasks, 'missing'), false);
+  assert.deepEqual(tasks.map((item) => item.id), ['a', 'b', 'c']);
+  assert.equal(tasks[0], first);
+  assert.equal(tasks[1], second);
+  assert.equal(tasks[2], third);
+
+  assert.equal(tracker.deleteTask(tasks, 'b'), true);
+  assert.deepEqual(tasks.map((item) => item.id), ['a', 'c']);
+  assert.equal(tasks[0], first);
+  assert.equal(tasks[1], third);
+  assert.equal(first.title, 'First');
+  assert.equal(third.title, 'Third');
+  assert.equal(first.createdAt, 1);
+  assert.equal(third.createdAt, 3);
+
+  assert.equal(tracker.deleteTask(tasks, 'b'), false);
+  assert.deepEqual(tasks.map((item) => item.id), ['a', 'c']);
+
+  assert.equal(tracker.deleteTask(tasks, 'c'), true);
+  assert.deepEqual(tasks.map((item) => item.id), ['a']);
+  assert.equal(tracker.deleteTask(tasks, 'a'), true);
+  assert.deepEqual(tasks, []);
+  assert.equal(tracker.deleteTask(tasks, 'a'), false);
+  assert.equal(tracker.deleteTask(null, 'a'), false);
+  assert.equal(tracker.deleteTask(undefined, 'c'), false);
+});
+
 test('empty state copy follows the active filter', () => {
   const tasks = [task({ done: true })];
   assert.equal(tracker.emptyStateMessage('all', []), 'No tasks yet.');
@@ -1059,6 +1092,12 @@ function dispatchChange(page, box) {
   }
 }
 
+function dispatchClick(page, target) {
+  for (const fn of page.list.listeners.click || []) {
+    fn({ target: target });
+  }
+}
+
 test('each task has a Done checkbox and a done task is visibly distinct', () => {
   assert.match(css, /\.task\.is-done \.task-title\s*\{[^}]*text-decoration:\s*line-through/);
   assert.match(css, /\.task\.is-done \.task-title\s*\{[^}]*color:\s*var\(--muted\)/);
@@ -1369,4 +1408,333 @@ test('marking done saves and hides the notice once a corrupt backup can be writt
   const reopened = JSON.parse(reloaded.store.data[tracker.STORAGE_KEY]);
   assert.equal(reopened.tasks[0].done, false);
   assert.equal(reopened.tasks[0].title, 'File taxes');
+});
+
+function threeTasks() {
+  return [
+    task({ id: 'a', title: 'Prepare Q1 report', owner: 'Priya', dueDate: '2026-12-15', done: false, createdAt: 1 }),
+    task({ id: 'b', title: 'File taxes', owner: 'Amir', dueDate: '2026-04-01', done: true, createdAt: 2 }),
+    task({ id: 'c', title: 'Book the offsite', owner: 'Lina', dueDate: '2026-11-02', done: false, createdAt: 3 }),
+  ];
+}
+
+test('each task row has a Delete button named with that task title', () => {
+  assert.match(css, /\.task-delete\s*\{/);
+  assert.doesNotMatch(appSource, /\bconfirm\s*\(/);
+  assert.doesNotMatch(appSource, /\bprompt\s*\(/);
+
+  const page = createPage({
+    storage: memoryStorage({
+      [tracker.STORAGE_KEY]: JSON.stringify({ version: 1, tasks: threeTasks() }),
+    }),
+  });
+  const buttons = findAction(page.list, 'delete');
+  assert.equal(buttons.length, 3);
+  assert.equal(page.list.children.length, 3);
+  for (const button of buttons) {
+    assert.equal(button.tagName, 'BUTTON');
+    assert.equal(button.type, 'button');
+    assert.equal(button.getAttribute('type'), 'button');
+    assert.equal(button.getAttribute('data-action'), 'delete');
+    assert.equal(button.hidden, false);
+    assert.equal(rowOf(button), button.parentNode);
+    assert.equal(JSON.stringify(button.attributes).includes('Prepare'), false);
+  }
+  assert.deepEqual(
+    findAll(page.list, 'task-delete-text').map((node) => node.textContent),
+    ['Delete', 'Delete', 'Delete'],
+  );
+  assert.deepEqual(
+    findAll(page.list, 'task-delete-text').map((node) => node.getAttribute('aria-hidden')),
+    ['true', 'true', 'true'],
+  );
+  assert.deepEqual(
+    findAll(page.list, 'task-delete-name').map((node) => node.textContent),
+    ['Delete task Prepare Q1 report', 'Delete task File taxes', 'Delete task Book the offsite'],
+  );
+  assert.equal(page.list.children[0].className, 'task');
+  assert.equal(page.list.children[1].className, 'task is-done');
+  assert.equal(findAction(page.list, 'toggle-done')[1].checked, true);
+});
+
+test('deleting a task removes it immediately, keeps order, and stays gone after reload', async () => {
+  const store = memoryStorage({
+    [tracker.STORAGE_KEY]: JSON.stringify({ version: 1, tasks: threeTasks() }),
+  });
+  const page = createPage({ storage: store });
+  const clicked = findAll(page.list, 'task-delete-text')[1];
+  dispatchClick(page, clicked);
+
+  assert.equal(page.list.children.length, 2);
+  assert.equal(rowOf(clicked).parentNode, null);
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['Prepare Q1 report', 'Book the offsite'],
+  );
+  assert.deepEqual(
+    findAll(page.list, 'task-owner').map((node) => node.textContent),
+    ['Priya', 'Lina'],
+  );
+  assert.deepEqual(
+    findAll(page.list, 'task-due').map((node) => node.textContent),
+    ['2026-12-15', '2026-11-02'],
+  );
+  assert.equal(page.list.children[0].className, 'task');
+  assert.equal(page.list.children[1].className, 'task');
+  assert.equal(findAction(page.list, 'toggle-done')[0].checked, false);
+  assert.equal(findAction(page.list, 'toggle-done')[1].checked, false);
+  assert.equal(page.empty.hidden, true);
+  assert.equal(page.notice.hidden, true);
+  assert.equal(page.doc.activeElement.getAttribute('data-action'), 'delete');
+  assert.equal(rowOf(page.doc.activeElement).getAttribute('data-id'), 'c');
+  await nextTask();
+  assert.equal(page.status.textContent, 'Task deleted');
+
+  const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
+  assert.equal(saved.version, 1);
+  assert.deepEqual(saved.tasks.map((item) => item.id), ['a', 'c']);
+  assert.equal(saved.tasks[0].title, 'Prepare Q1 report');
+  assert.equal(saved.tasks[0].owner, 'Priya');
+  assert.equal(saved.tasks[0].dueDate, '2026-12-15');
+  assert.equal(saved.tasks[0].done, false);
+  assert.equal(saved.tasks[1].title, 'Book the offsite');
+  assert.equal(saved.tasks[1].done, false);
+  assert.equal(saved.tasks.some((item) => item.id === 'b'), false);
+
+  const reloaded = createPage({ storage: store });
+  assert.deepEqual(
+    findAll(reloaded.list, 'task-title').map((node) => node.textContent),
+    ['Prepare Q1 report', 'Book the offsite'],
+  );
+  assert.deepEqual(
+    findAll(reloaded.list, 'task-delete-name').map((node) => node.textContent),
+    ['Delete task Prepare Q1 report', 'Delete task Book the offsite'],
+  );
+  assert.equal(reloaded.notice.hidden, true);
+});
+
+test('delete moves focus to the next Delete button, else the previous, else Title', () => {
+  const store = memoryStorage({
+    [tracker.STORAGE_KEY]: JSON.stringify({ version: 1, tasks: threeTasks() }),
+  });
+  const page = createPage({ storage: store });
+
+  dispatchClick(page, findAction(page.list, 'delete')[0]);
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['File taxes', 'Book the offsite'],
+  );
+  assert.equal(rowOf(page.doc.activeElement).getAttribute('data-id'), 'b');
+  assert.equal(page.doc.activeElement.getAttribute('data-action'), 'delete');
+  assert.equal(page.list.children[0].className, 'task is-done');
+
+  dispatchClick(page, findAction(page.list, 'delete')[1]);
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['File taxes'],
+  );
+  assert.equal(rowOf(page.doc.activeElement).getAttribute('data-id'), 'b');
+  assert.equal(page.doc.activeElement.getAttribute('data-action'), 'delete');
+
+  dispatchClick(page, findAction(page.list, 'delete')[0]);
+  assert.equal(page.list.children.length, 0);
+  assert.equal(page.empty.hidden, false);
+  assert.equal(page.empty.textContent, 'No tasks yet.');
+  assert.equal(page.doc.activeElement, page.title);
+
+  const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
+  assert.deepEqual(saved, { version: 1, tasks: [] });
+  const reloaded = createPage({ storage: store });
+  assert.equal(reloaded.list.children.length, 0);
+  assert.equal(reloaded.empty.textContent, 'No tasks yet.');
+});
+
+test('a click that is not Delete does not remove a task', () => {
+  const store = memoryStorage({
+    [tracker.STORAGE_KEY]: JSON.stringify({ version: 1, tasks: threeTasks().slice(0, 2) }),
+  });
+  const page = createPage({ storage: store });
+  const before = page.store.data[tracker.STORAGE_KEY];
+  dispatchClick(page, findAction(page.list, 'toggle-done')[0]);
+  dispatchClick(page, findAll(page.list, 'task-title')[0]);
+  dispatchClick(page, {
+    parentNode: null,
+    getAttribute(name) {
+      if (name === 'data-action') {
+        return 'delete';
+      }
+      if (name === 'data-id') {
+        return 'missing';
+      }
+      return null;
+    },
+  });
+
+  assert.equal(page.list.children.length, 2);
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['Prepare Q1 report', 'File taxes'],
+  );
+  assert.equal(page.list.children[1].className, 'task is-done');
+  assert.equal(page.store.data[tracker.STORAGE_KEY], before);
+  assert.equal(page.status.textContent, '');
+  assert.equal(page.doc.activeElement, page.title);
+});
+
+test('the Delete name keeps user text as text', () => {
+  const page = createPage();
+  page.title.value = '<img src=x onerror=alert(1)>';
+  page.owner.value = '<script>alert(1)</script>';
+  page.due.value = '2026-12-20';
+  page.submit();
+
+  const button = findAction(page.list, 'delete')[0];
+  assert.equal(button.getAttribute('aria-label'), null);
+  assert.equal(JSON.stringify(button.attributes).includes('<img'), false);
+  assert.equal(JSON.stringify(button.attributes).includes('<script'), false);
+  assert.equal(
+    findAll(page.list, 'task-delete-name')[0].textContent,
+    'Delete task <img src=x onerror=alert(1)>',
+  );
+  assert.equal(findAll(page.list, 'task-title')[0].textContent, '<img src=x onerror=alert(1)>');
+  assert.equal(findAll(page.list, 'task-delete-text')[0].textContent, 'Delete');
+});
+
+test('deleting still removes the task when storage cannot be written', () => {
+  const blocked = {
+    getItem() {
+      throw new Error('blocked');
+    },
+    setItem() {
+      throw new Error('blocked');
+    },
+  };
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (message) => warnings.push(message);
+  let page;
+  try {
+    page = createPage({ storage: blocked });
+    page.title.value = 'File taxes';
+    page.owner.value = 'Amir';
+    page.due.value = '2026-04-01';
+    page.submit();
+    page.title.value = 'Second task';
+    page.owner.value = 'Priya';
+    page.due.value = '2026-12-20';
+    page.submit();
+    dispatchClick(page, findAction(page.list, 'delete')[0]);
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(page.list.children.length, 1);
+  assert.equal(findAll(page.list, 'task-title')[0].textContent, 'Second task');
+  assert.equal(findAll(page.list, 'task-delete-name')[0].textContent, 'Delete task Second task');
+  assert.equal(page.notice.hidden, false);
+  assert.equal(page.notice.textContent, "Tasks can't be saved in this browser.");
+  assert.equal(page.doc.activeElement.getAttribute('data-action'), 'delete');
+  assert.ok(warnings.includes('Task tracker storage is unavailable.'));
+});
+
+test('deleting does not replace a corrupt payload whose backup failed', () => {
+  const raw = '{bad';
+  const store = memoryStorage({ [tracker.STORAGE_KEY]: raw });
+  const write = store.setItem.bind(store);
+  store.setItem = (key, value) => {
+    if (String(key).startsWith(tracker.STORAGE_KEY + '.corrupt-')) {
+      throw new Error('quota');
+    }
+    write(key, value);
+  };
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (message) => warnings.push(message);
+  let page;
+  try {
+    page = createPage({ storage: store, now: () => 1000 });
+    page.title.value = 'File taxes';
+    page.owner.value = 'Amir';
+    page.due.value = '2026-04-01';
+    page.submit();
+    page.title.value = 'Second task';
+    page.owner.value = 'Priya';
+    page.due.value = '2026-12-20';
+    page.submit();
+    dispatchClick(page, findAll(page.list, 'task-delete-text')[0]);
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(page.list.children.length, 1);
+  assert.equal(findAll(page.list, 'task-title')[0].textContent, 'Second task');
+  assert.equal(page.notice.hidden, false);
+  assert.equal(page.notice.textContent, "Tasks can't be saved in this browser.");
+  assert.equal(page.store.data[tracker.STORAGE_KEY], raw);
+  assert.equal(corruptKeys(page.store).length, 0);
+  assert.ok(warnings.includes('Task tracker storage is unavailable.'));
+
+  console.warn = (message) => warnings.push(message);
+  try {
+    dispatchClick(page, findAction(page.list, 'delete')[0]);
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(page.list.children.length, 0);
+  assert.equal(page.empty.textContent, 'No tasks yet.');
+  assert.equal(page.notice.hidden, false);
+  assert.equal(page.store.data[tracker.STORAGE_KEY], raw);
+  assert.equal(corruptKeys(page.store).length, 0);
+  assert.equal(page.doc.activeElement, page.title);
+});
+
+test('deleting saves and hides the notice once a corrupt backup can be written', () => {
+  const raw = '{bad';
+  const store = memoryStorage({ [tracker.STORAGE_KEY]: raw });
+  const write = store.setItem.bind(store);
+  let blockBackup = true;
+  store.setItem = (key, value) => {
+    if (blockBackup && String(key).startsWith(tracker.STORAGE_KEY + '.corrupt-')) {
+      throw new Error('quota');
+    }
+    write(key, value);
+  };
+  const original = console.warn;
+  console.warn = () => {};
+  let page;
+  try {
+    page = createPage({ storage: store, now: () => 1000 });
+    assert.equal(page.notice.hidden, false);
+    page.title.value = 'File taxes';
+    page.owner.value = 'Amir';
+    page.due.value = '2026-04-01';
+    page.submit();
+    page.title.value = 'Second task';
+    page.owner.value = 'Priya';
+    page.due.value = '2026-12-20';
+    page.submit();
+    assert.equal(page.notice.hidden, false);
+    assert.equal(page.store.data[tracker.STORAGE_KEY], raw);
+
+    blockBackup = false;
+    dispatchClick(page, findAction(page.list, 'delete')[0]);
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(page.notice.hidden, true);
+  assert.equal(page.list.children.length, 1);
+  assert.equal(findAll(page.list, 'task-title')[0].textContent, 'Second task');
+  assert.equal(page.store.data[tracker.STORAGE_KEY + '.corrupt-1000'], raw);
+  const saved = JSON.parse(page.store.data[tracker.STORAGE_KEY]);
+  assert.equal(saved.version, 1);
+  assert.deepEqual(saved.tasks.map((item) => item.title), ['Second task']);
+  assert.equal(saved.tasks[0].owner, 'Priya');
+  assert.equal(saved.tasks[0].dueDate, '2026-12-20');
+  assert.equal(saved.tasks[0].done, false);
+
+  const reloaded = createPage({ storage: store });
+  assert.equal(reloaded.notice.hidden, true);
+  assert.deepEqual(
+    findAll(reloaded.list, 'task-title').map((node) => node.textContent),
+    ['Second task'],
+  );
+  assert.equal(findAll(reloaded.list, 'task-delete-name')[0].textContent, 'Delete task Second task');
 });

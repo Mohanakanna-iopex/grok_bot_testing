@@ -170,6 +170,23 @@ legend {
   accent-color: var(--accent);
 }
 
+.task-delete {
+  grid-column: 3;
+  justify-self: end;
+  align-self: center;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.task-delete:hover {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
 .task-body {
   grid-column: 2;
   min-width: 0;

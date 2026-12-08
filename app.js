@@ -479,6 +479,36 @@
     return '';
   }
 
+  function controlFromNode(node, action) {
+    let current = node;
+    while (current) {
+      if (typeof current.getAttribute === 'function' && current.getAttribute('data-action') === action) {
+        return current;
+      }
+      current = current.parentNode;
+    }
+    return null;
+  }
+
+  function adjacentRowId(row, direction) {
+    if (!row || !row.parentNode || !row.parentNode.children) {
+      return '';
+    }
+    const siblings = row.parentNode.children;
+    let index = -1;
+    for (let i = 0; i < siblings.length; i += 1) {
+      if (siblings[i] === row) {
+        index = i;
+        break;
+      }
+    }
+    const neighbor = index < 0 ? null : siblings[index + direction];
+    if (!neighbor || typeof neighbor.getAttribute !== 'function') {
+      return '';
+    }
+    return neighbor.getAttribute('data-id') || '';
+  }
+
   function findByAction(root, action) {
     const stack = [root];
     while (stack.length > 0) {
@@ -550,6 +580,29 @@
     return label;
   }
 
+  // Visible text is "Delete". The accessible name is the design string
+  // "Delete task <title>", and the title is written only with textContent.
+  function createDeleteControl(doc, task) {
+    const button = doc.createElement('button');
+    button.className = 'task-delete';
+    button.type = 'button';
+    button.setAttribute('type', 'button');
+    button.setAttribute('data-action', 'delete');
+
+    const name = doc.createElement('span');
+    name.className = 'task-delete-name visually-hidden';
+    name.textContent = 'Delete task ' + task.title;
+
+    const visible = doc.createElement('span');
+    visible.className = 'task-delete-text';
+    visible.setAttribute('aria-hidden', 'true');
+    visible.textContent = 'Delete';
+
+    button.appendChild(name);
+    button.appendChild(visible);
+    return button;
+  }
+
   function createTaskRow(doc, task) {
     const item = doc.createElement('li');
     item.className = task.done ? 'task is-done' : 'task';
@@ -572,11 +625,12 @@
     body.appendChild(meta);
     item.appendChild(createDoneControl(doc, task));
     item.appendChild(body);
+    item.appendChild(createDeleteControl(doc, task));
     return item;
   }
 
-  // mount() loads saved tasks before the first render and saves after a successful add
-  // or after Done is checked or unchecked. Delete will call the same save (#4).
+  // mount() loads saved tasks before the first render. Add, Done, and Delete each
+  // call persistTasks() and keep the in-memory change when that returns false.
   function mount(doc, options) {
     const settings = options && typeof options === 'object' ? options : {};
     const storage = settings.storage;
@@ -719,12 +773,43 @@
       setStorageNotice(true);
     }
 
+    function focusTitle() {
+      const titleInput = doc.getElementById('task-title');
+      if (titleInput && typeof titleInput.focus === 'function') {
+        titleInput.focus();
+      }
+    }
+
     function focusDoneControl(id) {
       const row = rowById(list, id);
       const control = row ? findByAction(row, 'toggle-done') : null;
       if (control && typeof control.focus === 'function') {
         control.focus();
       }
+    }
+
+    function focusDeleteControl(id) {
+      if (!id) {
+        return false;
+      }
+      const row = rowById(list, id);
+      const control = row ? findByAction(row, 'delete') : null;
+      if (!control || typeof control.focus !== 'function') {
+        return false;
+      }
+      control.focus();
+      return true;
+    }
+
+    // Next row's Delete button, otherwise the previous one, otherwise Title.
+    function focusAfterDelete(nextId, previousId) {
+      if (focusDeleteControl(nextId)) {
+        return;
+      }
+      if (focusDeleteControl(previousId)) {
+        return;
+      }
+      focusTitle();
     }
 
     // Checking Done sets done true; unchecking reopens the task. persistTasks
@@ -755,8 +840,40 @@
       focusDoneControl(id);
     }
 
+    // Delete removes the row immediately, with no confirm dialog. persistTasks
+    // writes that change, or returns false and leaves the storage notice up.
+    // The row stays gone in memory either way.
+    function onTaskListClick(event) {
+      const control = controlFromNode(event && event.target, 'delete');
+      if (!control) {
+        return;
+      }
+      const id = taskIdFromNode(control);
+      if (!id) {
+        return;
+      }
+      const row = rowById(list, id);
+      const nextId = adjacentRowId(row, 1);
+      const previousId = adjacentRowId(row, -1);
+      if (!deleteTask(state.tasks, id)) {
+        render();
+        if (!focusDeleteControl(id)) {
+          focusTitle();
+        }
+        return;
+      }
+      if (!state.keepStoredRaw) {
+        state.safeToSave = true;
+      }
+      persistTasks();
+      render();
+      announce('Task deleted');
+      focusAfterDelete(nextId, previousId);
+    }
+
     if (list && typeof list.addEventListener === 'function') {
       list.addEventListener('change', onTaskListChange);
+      list.addEventListener('click', onTaskListClick);
     }
 
     render();
@@ -769,13 +886,6 @@
     form.noValidate = true;
     const repeatSubmitWindowMs = 500;
     let ignoreEmptyUntil = 0;
-
-    function focusTitle() {
-      const titleInput = doc.getElementById('task-title');
-      if (titleInput && typeof titleInput.focus === 'function') {
-        titleInput.focus();
-      }
-    }
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
