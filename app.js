@@ -13,54 +13,14 @@
     return;
   }
 
-  // --- State ---
-  // #5 replaces the empty list with loadTasks(). Filter stays "all" on each load (#7).
-
-  const state = {
-    tasks: [],
-    currentFilter: 'all',
-  };
-
-  // --- View ---
-  // User-entered text is assigned with textContent only. #2–#7 add rows inside render().
-
-  function render() {
-    const list = document.getElementById('task-list');
-    const empty = document.getElementById('empty-state');
-    if (!list || !empty) {
-      return;
-    }
-
-    while (list.firstChild) {
-      list.removeChild(list.firstChild);
-    }
-
-    const message = api.emptyStateMessage(state.currentFilter, state.tasks);
-    empty.hidden = message === '';
-    empty.textContent = message;
-  }
-
-  // --- Controller ---
-  // #2 handles submit (validate, addTask, saveTasks, render).
-  // #3/#4 handle list change/click. #7 handles filter change.
-
-  function init() {
-    render();
-
-    const form = document.getElementById('task-form');
-    if (!form) {
-      return;
-    }
-
-    form.addEventListener('submit', function (event) {
-      event.preventDefault();
-    });
+  function boot() {
+    api.mount(document);
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
+    document.addEventListener('DOMContentLoaded', boot);
   } else {
-    init();
+    boot();
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
@@ -123,11 +83,15 @@
     const owner = typeof source.owner === 'string' ? source.owner.trim() : '';
     const errors = {};
 
-    if (title.length < 1 || title.length > TITLE_MAX) {
+    if (typeof source.title !== 'string' || title.length < 1) {
       errors.title = 'Enter a title.';
+    } else if (title.length > TITLE_MAX) {
+      errors.title = 'Title must be 200 characters or fewer.';
     }
-    if (owner.length < 1 || owner.length > OWNER_MAX) {
+    if (typeof source.owner !== 'string' || owner.length < 1) {
       errors.owner = 'Enter an owner.';
+    } else if (owner.length > OWNER_MAX) {
+      errors.owner = 'Owner must be 100 characters or fewer.';
     }
     if (!isRealISODate(source.dueDate)) {
       errors.dueDate = 'Choose a due date.';
@@ -365,6 +329,198 @@
     }
   }
 
+  const FIELD_ORDER = ['title', 'owner', 'dueDate'];
+
+  const FORM_FIELDS = [
+    { key: 'title', inputId: 'task-title', errorId: 'task-title-error' },
+    { key: 'owner', inputId: 'task-owner', errorId: 'task-owner-error' },
+    { key: 'dueDate', inputId: 'task-due', errorId: 'task-due-error' },
+  ];
+
+  function firstInvalidField(errors) {
+    for (let i = 0; i < FIELD_ORDER.length; i += 1) {
+      const field = FIELD_ORDER[i];
+      if (errors && errors[field]) {
+        return field;
+      }
+    }
+    return '';
+  }
+
+  function applyAddSubmission(tasks, input, deps) {
+    const validation = validateTaskInput(input);
+    if (!validation.ok) {
+      return {
+        ok: false,
+        task: null,
+        errors: validation.errors,
+        focus: firstInvalidField(validation.errors),
+        announcement: '',
+      };
+    }
+    const task = addTask(tasks, input, deps);
+    if (!task) {
+      return {
+        ok: false,
+        task: null,
+        errors: validation.errors,
+        focus: '',
+        announcement: '',
+      };
+    }
+    return {
+      ok: true,
+      task: task,
+      errors: {},
+      focus: 'title',
+      announcement: 'Task added',
+    };
+  }
+
+  function labeledValue(doc, parent, label, className, value) {
+    const caption = doc.createElement('span');
+    caption.className = 'visually-hidden';
+    caption.textContent = label;
+    const text = doc.createElement('span');
+    text.className = className;
+    text.textContent = value;
+    parent.appendChild(caption);
+    parent.appendChild(text);
+  }
+
+  function createTaskRow(doc, task) {
+    const item = doc.createElement('li');
+    item.className = 'task';
+    item.setAttribute('data-id', task.id);
+
+    const body = doc.createElement('div');
+    body.className = 'task-body';
+
+    const title = doc.createElement('p');
+    title.className = 'task-title';
+    title.textContent = task.title;
+
+    const meta = doc.createElement('p');
+    meta.className = 'task-meta';
+    labeledValue(doc, meta, 'Owner ', 'task-owner', task.owner);
+    meta.appendChild(doc.createTextNode(' · '));
+    labeledValue(doc, meta, 'Due ', 'task-due', task.dueDate);
+
+    body.appendChild(title);
+    body.appendChild(meta);
+    item.appendChild(body);
+    return item;
+  }
+
+  // mount() renders state.tasks and handles the add form.
+  // #5 loads into that array before the first render and saves after a successful add.
+  function mount(doc) {
+    const state = {
+      tasks: [],
+      currentFilter: 'all',
+    };
+    const list = doc.getElementById('task-list');
+    const empty = doc.getElementById('empty-state');
+    const form = doc.getElementById('task-form');
+    const status = doc.getElementById('live-status');
+
+    function render() {
+      if (!list || !empty) {
+        return;
+      }
+      const message = emptyStateMessage(state.currentFilter, state.tasks);
+      empty.hidden = message === '';
+      empty.textContent = message;
+
+      while (list.firstChild) {
+        list.removeChild(list.firstChild);
+      }
+
+      const visible = filterTasks(state.tasks, state.currentFilter);
+      const fragment = doc.createDocumentFragment();
+      for (let i = 0; i < visible.length; i += 1) {
+        fragment.appendChild(createTaskRow(doc, visible[i]));
+      }
+      list.appendChild(fragment);
+    }
+
+    function showErrors(errors) {
+      let focusId = '';
+      for (let i = 0; i < FORM_FIELDS.length; i += 1) {
+        const field = FORM_FIELDS[i];
+        const input = doc.getElementById(field.inputId);
+        const message = errors && errors[field.key] ? errors[field.key] : '';
+        const error = doc.getElementById(field.errorId);
+        if (input) {
+          if (message) {
+            input.setAttribute('aria-invalid', 'true');
+          } else {
+            input.removeAttribute('aria-invalid');
+          }
+        }
+        if (error) {
+          error.hidden = message === '';
+          error.textContent = message;
+        }
+        if (message && !focusId) {
+          focusId = field.inputId;
+        }
+      }
+      if (!focusId) {
+        return;
+      }
+      const target = doc.getElementById(focusId);
+      if (target && typeof target.focus === 'function') {
+        target.focus();
+      }
+    }
+
+    function announce(message) {
+      if (!status) {
+        return;
+      }
+      status.textContent = '';
+      status.textContent = message;
+    }
+
+    function fieldValue(id) {
+      const input = doc.getElementById(id);
+      return input && typeof input.value === 'string' ? input.value : '';
+    }
+
+    render();
+
+    if (!form || typeof form.addEventListener !== 'function') {
+      return;
+    }
+
+    // Inline errors cover every invalid field, including empty ones.
+    form.noValidate = true;
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      const result = applyAddSubmission(state.tasks, {
+        title: fieldValue('task-title'),
+        owner: fieldValue('task-owner'),
+        dueDate: fieldValue('task-due'),
+      });
+      showErrors(result.errors);
+      if (!result.ok) {
+        announce('');
+        return;
+      }
+      // #5 calls saveTasks(state.tasks) here, before render.
+      render();
+      if (typeof form.reset === 'function') {
+        form.reset();
+      }
+      announce(result.announcement);
+      const titleInput = doc.getElementById('task-title');
+      if (titleInput && typeof titleInput.focus === 'function') {
+        titleInput.focus();
+      }
+    });
+  }
+
   return Object.freeze({
     STORAGE_KEY: STORAGE_KEY,
     STORAGE_VERSION: STORAGE_VERSION,
@@ -374,11 +530,13 @@
     validateTaskInput: validateTaskInput,
     createTask: createTask,
     addTask: addTask,
+    applyAddSubmission: applyAddSubmission,
     toggleDone: toggleDone,
     deleteTask: deleteTask,
     emptyStateMessage: emptyStateMessage,
     parseStoredEnvelope: parseStoredEnvelope,
     loadTasks: loadTasks,
     saveTasks: saveTasks,
+    mount: mount,
   });
 });

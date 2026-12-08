@@ -6,7 +6,7 @@ Testing Grok Bot
 
 A single static page for tracking team tasks in this browser. Version 1 uses plain HTML, CSS, and JavaScript: `index.html`, `styles.css`, and `app.js` at the repo root. There is no framework, build step, or backend.
 
-This page is the scaffold for the tracker. The form, filters, and list are on the page. Adding a task, saving it, marking it done, deleting it, showing overdue tasks, and filtering are the following issues.
+Enter a title, an owner, and a due date, then choose Add task. The task appears in the list in the order it was added and stays in memory for this page load. Saving, marking a task done, deleting, overdue highlighting, and filtering are the following issues.
 
 ### Run locally
 
@@ -33,3 +33,5 @@ The domain and storage helpers are covered with Node's built-in test runner. No 
 ```bash
 node --test
 ```
+
+Pull requests run the same command in GitHub Actions.
