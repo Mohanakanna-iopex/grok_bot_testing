@@ -45,7 +45,7 @@ export function AddTaskForm({ disabled, now, titleRef, onAdd, onAnnounce }: AddT
       owner: ownerRef.current ? ownerRef.current.value : '',
       dueDate: dueRef.current ? dueRef.current.value : '',
     };
-    const clock = typeof now === 'function' ? now : Date.now;
+    const clock = typeof now === 'function' ? now : () => performance.now();
     const allEmpty = values.title.trim() === '' && values.owner.trim() === '' && values.dueDate.trim() === '';
     if (allEmpty && clock() < ignoreEmptyUntil.current) {
       if (titleRef.current) {

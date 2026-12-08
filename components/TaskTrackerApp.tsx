@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from 'react';
 import { useTaskStore, type NoticeMode } from '../hooks/useTaskStore';
 import type { NowFn, StorageLike } from '../lib/storage';
 import { AddTaskForm } from './AddTaskForm';
@@ -87,6 +87,41 @@ export function TaskTrackerApp({ storage, now }: TaskTrackerAppProps) {
     );
   }
 
+  const doneRefCallbacks = useRef(new Map<string, RefCallback<HTMLInputElement>>());
+  const deleteRefCallbacks = useRef(new Map<string, RefCallback<HTMLButtonElement>>());
+
+  const doneRef = useCallback((id: string) => {
+    const cached = doneRefCallbacks.current.get(id);
+    if (cached) {
+      return cached;
+    }
+    const callback: RefCallback<HTMLInputElement> = (node) => {
+      if (node) {
+        doneRefs.current.set(id, node);
+      } else {
+        doneRefs.current.delete(id);
+      }
+    };
+    doneRefCallbacks.current.set(id, callback);
+    return callback;
+  }, []);
+
+  const deleteRef = useCallback((id: string) => {
+    const cached = deleteRefCallbacks.current.get(id);
+    if (cached) {
+      return cached;
+    }
+    const callback: RefCallback<HTMLButtonElement> = (node) => {
+      if (node) {
+        deleteRefs.current.set(id, node);
+      } else {
+        deleteRefs.current.delete(id);
+      }
+    };
+    deleteRefCallbacks.current.set(id, callback);
+    return callback;
+  }, []);
+
   const ready = store.status === 'ready';
   const notice: NoticeMode = store.notice;
 
@@ -103,20 +138,8 @@ export function TaskTrackerApp({ storage, now }: TaskTrackerAppProps) {
       <TaskList
         tasks={store.tasks}
         ready={ready}
-        doneRef={(id) => (node) => {
-          if (node) {
-            doneRefs.current.set(id, node);
-          } else {
-            doneRefs.current.delete(id);
-          }
-        }}
-        deleteRef={(id) => (node) => {
-          if (node) {
-            deleteRefs.current.set(id, node);
-          } else {
-            deleteRefs.current.delete(id);
-          }
-        }}
+        doneRef={doneRef}
+        deleteRef={deleteRef}
         onToggle={handleToggle}
         onDelete={handleDelete}
       />

@@ -26,6 +26,7 @@ export type StorageSnapshot = {
   pendingBackup: PendingBackup | null;
   loadedRaw: string | null;
   notice: NoticeMode;
+  conflict: boolean;
 };
 
 export type TaskStoreState = {
@@ -67,6 +68,7 @@ const initialStorage: StorageSnapshot = {
   pendingBackup: null,
   loadedRaw: null,
   notice: 'hidden',
+  conflict: false,
 };
 
 const initialState: TaskStoreState = {
@@ -98,23 +100,40 @@ function snapshotFromLoad(loaded: ReturnType<typeof readStoredState>): StorageSn
     pendingBackup: loaded.pendingBackup,
     loadedRaw: loaded.loadedRaw,
     notice: noticeFromLoad(loaded),
+    conflict: false,
   };
 }
 
-function snapshotFromCommit(outcome: CommitResult): StorageSnapshot {
+function snapshotFromCommit(current: StorageSnapshot, outcome: CommitResult): StorageSnapshot {
+  const conflict = current.conflict || outcome.conflict;
+  const available = current.available && outcome.available;
   let notice: NoticeMode = 'hidden';
-  if (outcome.conflict) {
+  if (conflict) {
     notice = 'reload';
-  } else if (!outcome.saved && (!outcome.available || outcome.keepStoredRaw || outcome.attemptedSave)) {
+  } else if (!available || outcome.keepStoredRaw || (!outcome.saved && outcome.attemptedSave)) {
     notice = 'unavailable';
   }
   return {
-    available: outcome.available,
-    safeToSave: outcome.safeToSave,
-    keepStoredRaw: outcome.keepStoredRaw,
-    pendingBackup: outcome.pendingBackup,
+    available,
+    safeToSave: conflict || !available ? false : outcome.safeToSave,
+    keepStoredRaw: conflict ? false : outcome.keepStoredRaw,
+    pendingBackup: conflict ? null : outcome.pendingBackup,
     loadedRaw: outcome.loadedRaw,
     notice,
+    conflict,
+  };
+}
+
+function blockedResult(current: StorageSnapshot): CommitResult {
+  return {
+    saved: false,
+    keepStoredRaw: current.keepStoredRaw,
+    pendingBackup: current.pendingBackup,
+    loadedRaw: current.loadedRaw,
+    safeToSave: false,
+    conflict: current.conflict,
+    available: current.available,
+    attemptedSave: false,
   };
 }
 
@@ -140,6 +159,16 @@ export function useTaskStore(options?: StoreOptions) {
   const commit = useCallback(
     (nextTasks: Task[]): CommitResult => {
       const current = stateRef.current.storage;
+      // A cross-tab conflict, or a load that never read the key, stays blocked until reload.
+      // Forcing safeToSave true here would overwrite the other tab, or data that was never read.
+      if (current.conflict || !current.available) {
+        const outcome = blockedResult(current);
+        const snapshot = snapshotFromCommit(current, outcome);
+        const next: TaskStoreState = { status: 'ready', tasks: nextTasks, storage: snapshot };
+        stateRef.current = next;
+        dispatch({ type: 'replace', status: 'ready', tasks: nextTasks, storage: snapshot });
+        return outcome;
+      }
       const outcome = commitTasks(
         nextTasks,
         storage,
@@ -147,11 +176,11 @@ export function useTaskStore(options?: StoreOptions) {
           keepStoredRaw: current.keepStoredRaw,
           pendingBackup: current.pendingBackup,
           loadedRaw: current.loadedRaw,
-          safeToSave: current.keepStoredRaw ? current.safeToSave : true,
+          safeToSave: current.safeToSave,
         },
         nowRef.current,
       );
-      const snapshot = snapshotFromCommit(outcome);
+      const snapshot = snapshotFromCommit(current, outcome);
       const next: TaskStoreState = { status: 'ready', tasks: nextTasks, storage: snapshot };
       stateRef.current = next;
       dispatch({ type: 'replace', status: 'ready', tasks: nextTasks, storage: snapshot });

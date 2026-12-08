@@ -260,17 +260,83 @@ test('#16 announces a failed save and the storage notice is a live region', asyn
 
 test('a cross-tab change blocks the overwrite and asks for a reload', async () => {
   const raw = JSON.stringify({ version: 8, tasks: [task({ title: 'Future' })] });
+  const other = JSON.stringify({ version: 9, tasks: [task({ id: 'other', title: 'Other tab' })] });
   const store = memoryStorage({ [STORAGE_KEY]: raw });
   render(<TaskTrackerApp storage={store} now={() => 9} />);
   expect(screen.queryByText('Future')).toBeNull();
   expect(notice().textContent).toBe('');
-  store.data[STORAGE_KEY] = envelope([task({ id: 'other', title: 'Other tab' })]);
+  store.data[STORAGE_KEY] = other;
   fill('File taxes', 'Amir', '2026-04-01');
   addTask();
   await waitFor(() => {
     expect(notice().textContent).toBe(STORAGE_RELOAD_NOTICE);
     expect(liveText()).toBe("Task added for this visit only. Tasks can't be saved in this browser.");
   });
+  expect(store.data[STORAGE_KEY]).toBe(other);
+
+  fill('Second task', 'Priya', '2026-05-02');
+  addTask();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Mark "File taxes" as done' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete task Second task' }));
+  await waitFor(() => {
+    expect(liveText()).toBe("Task deleted for this visit only. Tasks can't be saved in this browser.");
+  });
+  expect(liveText()).not.toBe('Task added');
+  expect(liveText()).not.toBe('Task deleted');
+  expect(store.data[STORAGE_KEY]).toBe(other);
   expect(store.data[STORAGE_KEY]).toContain('Other tab');
+  expect(Object.keys(store.data).some((key) => key.includes('unsupported'))).toBe(false);
   expect(store.data[backupKey('unsupported', 9)]).toBeUndefined();
+  expect(notice().textContent).toBe(STORAGE_RELOAD_NOTICE);
+});
+
+test('a failed load stays blocked and a later action does not replace the unread key', async () => {
+  const raw = JSON.stringify({ version: 9, tasks: [task({ id: 'secret', title: 'Unread secret' })] });
+  const data: Record<string, string> = { [STORAGE_KEY]: raw };
+  let blockRead = true;
+  const writes: string[] = [];
+  const store: MemoryStore = {
+    data,
+    get length() {
+      return Object.keys(data).length;
+    },
+    key(index: number) {
+      const keys = Object.keys(data);
+      return index >= 0 && index < keys.length ? keys[index] : null;
+    },
+    getItem() {
+      if (blockRead) {
+        throw new Error('blocked');
+      }
+      return Object.prototype.hasOwnProperty.call(data, STORAGE_KEY) ? data[STORAGE_KEY] : null;
+    },
+    setItem(key: string, value: string) {
+      writes.push(String(key));
+      data[key] = String(value);
+    },
+    removeItem(key: string) {
+      delete data[key];
+    },
+  };
+  render(<TaskTrackerApp storage={store} />);
+  expect(notice().textContent).toBe(STORAGE_NOTICE);
+  expect(screen.queryByText('Unread secret')).toBeNull();
+  blockRead = false;
+
+  fill('File taxes', 'Amir', '2026-04-01');
+  addTask();
+  await waitFor(() => {
+    expect(liveText()).toBe("Task added for this visit only. Tasks can't be saved in this browser.");
+  });
+  expect(screen.getByText('File taxes')).toBeTruthy();
+  expect(data[STORAGE_KEY]).toBe(raw);
+
+  fill('Second task', 'Priya', '2026-05-02');
+  addTask();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Mark "File taxes" as done' }));
+  expect(data[STORAGE_KEY]).toBe(raw);
+  expect(writes).toEqual([]);
+  expect(notice().textContent).toBe(STORAGE_NOTICE);
+  expect(screen.queryByText('Unread secret')).toBeNull();
+  expect(JSON.parse(data[STORAGE_KEY])).toMatchObject({ version: 9 });
 });

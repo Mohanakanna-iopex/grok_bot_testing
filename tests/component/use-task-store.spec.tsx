@@ -128,15 +128,31 @@ test('useTaskStore keeps an edit in memory when the save throws', () => {
 
 test('useTaskStore backs up an unknown version and refuses a cross-tab overwrite', () => {
   const raw = JSON.stringify({ version: 3, tasks: [task({ title: 'Future' })] });
+  const other = JSON.stringify({ version: 9, tasks: [task({ id: 'other', title: 'Other tab' })] });
   const store = memoryStorage({ [STORAGE_KEY]: raw });
   render(<Harness storage={store} />);
   expect(screen.queryByText(/Future/)).toBeNull();
-  store.data[STORAGE_KEY] = JSON.stringify({ version: 1, tasks: [task({ id: 'other', title: 'Other tab' })] });
+  store.data[STORAGE_KEY] = other;
+  fireEvent.click(screen.getByRole('button', { name: 'add' }));
   fireEvent.click(screen.getByRole('button', { name: 'add' }));
   expect(screen.getByTestId('notice').textContent).toBe('reload');
   expect(screen.getByTestId('saved').textContent).toBe('false');
+  expect(store.data[STORAGE_KEY]).toBe(other);
   expect(store.data[STORAGE_KEY]).toContain('Other tab');
-  expect(store.data[backupKey('unsupported', 42)]).toBeUndefined();
+  expect(Object.keys(store.data).some((key) => key.includes('unsupported'))).toBe(false);
+});
+
+test('useTaskStore still backs up an unknown version on the first edit when the key is unchanged', () => {
+  const raw = JSON.stringify({ version: 9, tasks: [task({ title: 'Future' })] });
+  const store = memoryStorage({ [STORAGE_KEY]: raw });
+  render(<Harness storage={store} />);
+  fireEvent.click(screen.getByRole('button', { name: 'add' }));
+  expect(screen.getByTestId('saved').textContent).toBe('true');
+  expect(screen.getByTestId('notice').textContent).toBe('hidden');
+  expect(store.data[backupKey('unsupported', 42)]).toBe(raw);
+  const saved = JSON.parse(store.data[STORAGE_KEY]) as { version: number; tasks: Task[] };
+  expect(saved.version).toBe(1);
+  expect(saved.tasks.map((item) => item.title)).toEqual(['File taxes']);
 });
 
 function assertVersion(saved: { version: number; tasks: Task[] }) {
