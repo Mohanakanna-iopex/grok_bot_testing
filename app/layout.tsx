@@ -16,6 +16,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <link rel="icon" href={withBasePath('/favicon.svg')} type="image/svg+xml" />
         {/* Blocking src script: next/script beforeInteractive injects an inline
             bootstrap, which would not set the theme before first paint. */}
         {/* eslint-disable-next-line @next/next/no-sync-scripts */}

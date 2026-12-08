@@ -124,9 +124,14 @@ test('theme-init sets data-theme before paint from the saved preference', () => 
   assert.doesNotMatch(source, /innerHTML|eval\(|new Function|document\.write/);
   const layout = fs.readFileSync(path.join(root, 'app/layout.tsx'), 'utf8');
   assert.match(layout, /theme-init\.js/);
+  assert.match(layout, /withBasePath\('\/favicon\.svg'\)/);
+  assert.match(layout, /rel="icon"/);
   assert.match(layout, /withBasePath/);
   assert.doesNotMatch(layout, /from 'next\/script'/);
   assert.doesNotMatch(layout, /dangerouslySetInnerHTML/);
+  const favicon = fs.readFileSync(path.join(root, 'public/favicon.svg'), 'utf8');
+  assert.match(favicon, /<svg\b/);
+  assert.doesNotMatch(favicon, /<script|onload=|javascript:/i);
 });
 
 test('withBasePath prefixes public assets and can be cleared', () => {
