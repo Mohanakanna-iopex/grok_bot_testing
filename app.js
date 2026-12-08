@@ -844,6 +844,11 @@
     // writes that change, or returns false and leaves the storage notice up.
     // The row stays gone in memory either way.
     function onTaskListClick(event) {
+      // A double-click's later click lands on the row that moved up under the
+      // pointer. Keyboard activation reports detail 0, so Enter and Space still delete.
+      if (event && event.detail > 1) {
+        return;
+      }
       const control = controlFromNode(event && event.target, 'delete');
       if (!control) {
         return;

@@ -6,7 +6,7 @@ Testing Grok Bot
 
 A single static page for tracking team tasks in this browser. Version 1 uses plain HTML, CSS, and JavaScript: `index.html`, `styles.css`, and `app.js` at the repo root. There is no framework, build step, or backend.
 
-Enter a title, an owner, and a due date, then choose Add task. The task appears in the list in the order it was added. Check Done to mark it finished: the title is struck through, the box stays checked, and that choice is saved with the task. Uncheck Done to open it again. Tasks are saved in this browser under the localStorage key `iopexTaskTracker.v1` and stay there after a refresh. Deleting, overdue highlighting, and filtering are the following issues.
+Enter a title, an owner, and a due date, then choose Add task. The task appears in the list in the order it was added. Check Done to mark it finished: the title is struck through, the box stays checked, and that choice is saved with the task. Uncheck Done to open it again. Choose Delete on a row to remove that task at once. A refresh shows the list without it, and the other tasks stay in the order they were added. Tasks are saved in this browser under the localStorage key `iopexTaskTracker.v1`. Overdue highlighting and filtering are the following issues.
 
 ### Run locally
 

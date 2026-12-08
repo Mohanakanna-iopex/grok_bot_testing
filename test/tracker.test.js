@@ -1092,9 +1092,9 @@ function dispatchChange(page, box) {
   }
 }
 
-function dispatchClick(page, target) {
+function dispatchClick(page, target, detail) {
   for (const fn of page.list.listeners.click || []) {
-    fn({ target: target });
+    fn({ target: target, detail: detail });
   }
 }
 
@@ -1547,6 +1547,49 @@ test('delete moves focus to the next Delete button, else the previous, else Titl
   const reloaded = createPage({ storage: store });
   assert.equal(reloaded.list.children.length, 0);
   assert.equal(reloaded.empty.textContent, 'No tasks yet.');
+});
+
+test('a double-click does not delete the task that moves under the pointer', () => {
+  const store = memoryStorage({
+    [tracker.STORAGE_KEY]: JSON.stringify({ version: 1, tasks: threeTasks() }),
+  });
+  const page = createPage({ storage: store });
+
+  dispatchClick(page, findAction(page.list, 'delete')[0], 1);
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['File taxes', 'Book the offsite'],
+  );
+  assert.deepEqual(
+    JSON.parse(page.store.data[tracker.STORAGE_KEY]).tasks.map((item) => item.id),
+    ['b', 'c'],
+  );
+
+  const movedUp = page.doc.activeElement;
+  assert.equal(movedUp.getAttribute('data-action'), 'delete');
+  assert.equal(rowOf(movedUp).getAttribute('data-id'), 'b');
+  dispatchClick(page, movedUp, 2);
+  assert.equal(page.list.children.length, 2);
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['File taxes', 'Book the offsite'],
+  );
+  assert.deepEqual(
+    JSON.parse(page.store.data[tracker.STORAGE_KEY]).tasks.map((item) => item.id),
+    ['b', 'c'],
+  );
+  assert.equal(page.doc.activeElement, movedUp);
+
+  dispatchClick(page, findAction(page.list, 'delete')[1], 0);
+  assert.deepEqual(
+    findAll(page.list, 'task-title').map((node) => node.textContent),
+    ['File taxes'],
+  );
+  assert.deepEqual(
+    JSON.parse(page.store.data[tracker.STORAGE_KEY]).tasks.map((item) => item.id),
+    ['b'],
+  );
+  assert.equal(rowOf(page.doc.activeElement).getAttribute('data-id'), 'b');
 });
 
 test('a click that is not Delete does not remove a task', () => {
