@@ -727,9 +727,9 @@
       }
     }
 
-    // Checking Done sets done true; unchecking reopens the task. Save, then
-    // rebuild the row so the strikethrough matches the box. Focus returns to that
-    // checkbox because render replaces the control the keyboard was on.
+    // Checking Done sets done true; unchecking reopens the task. persistTasks
+    // writes that change, or returns false and shows the storage notice. The row
+    // still updates in memory. Focus returns to the checkbox render replaces.
     function onTaskListChange(event) {
       const target = event && event.target;
       if (!target || typeof target.getAttribute !== 'function' || target.getAttribute('data-action') !== 'toggle-done') {
@@ -745,13 +745,17 @@
         focusDoneControl(id);
         return;
       }
-      // Same rule as add: a corrupt payload that could not be backed up stays put.
+      // Same rule as add: a corrupt payload that could not be backed up stays put
+      // until persistTasks can copy it. Do not clear the notice on a false return.
       if (!state.keepStoredRaw) {
         state.safeToSave = true;
       }
-      persistTasks();
+      const saved = persistTasks();
       render();
       focusDoneControl(id);
+      if (!saved) {
+        return;
+      }
     }
 
     if (list && typeof list.addEventListener === 'function') {
