@@ -37,7 +37,7 @@ jobs:
         run: npm test
 
       - name: v0.1.0 unit tests
-        run: node --test test/
+        run: node --test "test/**/*.js"
 
       - name: Audit production dependencies
         run: npm audit --omit=dev

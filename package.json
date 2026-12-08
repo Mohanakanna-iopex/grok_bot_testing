@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
-    "test:v1": "node --test test/"
+    "test:v1": "node --test \"test/**/*.js\""
   },
   "dependencies": {
     "next": "16.5.1",
