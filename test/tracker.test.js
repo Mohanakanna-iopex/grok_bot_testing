@@ -530,7 +530,13 @@ test('submitting the add form shows inline errors and leaves the list unchanged'
   assert.equal(page.list.children.length, 0);
 });
 
-test('a valid submit adds the task in insertion order and resets the form', () => {
+function nextTask() {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+test('a valid submit adds the task in insertion order and resets the form', async () => {
   const page = createPage();
   page.title.value = '  Prepare Q1 report  ';
   page.owner.value = '  Priya  ';
@@ -547,6 +553,7 @@ test('a valid submit adds the task in insertion order and resets the form', () =
   assert.equal(page.due.value, '');
   assert.equal(page.title.getAttribute('aria-invalid'), null);
   assert.equal(page.titleError.hidden, true);
+  await nextTask();
   assert.equal(page.status.textContent, 'Task added');
   assert.equal(page.doc.activeElement, page.title);
 
@@ -561,15 +568,51 @@ test('a valid submit adds the task in insertion order and resets the form', () =
   assert.deepEqual(titles, ['Prepare Q1 report', '<img src=x onerror=alert(1)>']);
   assert.deepEqual(owners, ['Priya', '<script>alert(1)</script>']);
   assert.equal(findAll(page.list, 'task-due')[1].textContent, '2026-12-20');
+  await nextTask();
   assert.equal(page.status.textContent, 'Task added');
 
   page.title.value = '';
   page.owner.value = 'Priya';
   page.due.value = '2026-12-20';
+  for (const fn of page.form.listeners.input) {
+    fn({});
+  }
   page.submit();
+  await nextTask();
   assert.equal(page.list.children.length, 2);
   assert.equal(page.titleError.textContent, 'Enter a title.');
   assert.equal(page.status.textContent, '');
+});
+
+test('a second submit of the untouched reset form keeps the added task and the announcement', async () => {
+  const page = createPage();
+  page.title.value = 'File taxes';
+  page.owner.value = 'Amir';
+  page.due.value = '2026-04-01';
+  page.submit();
+  page.submit();
+  await nextTask();
+
+  assert.equal(page.list.children.length, 1);
+  assert.equal(findAll(page.list, 'task-title')[0].textContent, 'File taxes');
+  assert.equal(page.titleError.hidden, true);
+  assert.equal(page.ownerError.hidden, true);
+  assert.equal(page.dueError.hidden, true);
+  assert.equal(page.title.getAttribute('aria-invalid'), null);
+  assert.equal(page.status.textContent, 'Task added');
+  await nextTask();
+  assert.equal(page.status.textContent, 'Task added');
+
+  page.title.value = 'x';
+  for (const fn of page.form.listeners.input) {
+    fn({});
+  }
+  page.title.value = '';
+  page.submit();
+  assert.equal(page.list.children.length, 1);
+  assert.equal(page.titleError.textContent, 'Enter a title.');
+  assert.equal(page.ownerError.textContent, 'Enter an owner.');
+  assert.equal(page.dueError.textContent, 'Choose a due date.');
 });
 
 test('adding a task does not read or write localStorage', () => {

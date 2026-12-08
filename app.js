@@ -475,12 +475,24 @@
       }
     }
 
+    let announceToken = 0;
+
     function announce(message) {
       if (!status) {
         return;
       }
+      announceToken += 1;
+      const token = announceToken;
       status.textContent = '';
-      status.textContent = message;
+      if (!message) {
+        return;
+      }
+      // A later turn lets a repeated "Task added" be announced again.
+      setTimeout(function () {
+        if (token === announceToken) {
+          status.textContent = message;
+        }
+      }, 0);
     }
 
     function fieldValue(id) {
@@ -496,18 +508,29 @@
 
     // Inline errors cover every invalid field, including empty ones.
     form.noValidate = true;
+    let ignoreUntouchedEmptySubmit = false;
+    form.addEventListener('input', function () {
+      ignoreUntouchedEmptySubmit = false;
+    });
     form.addEventListener('submit', function (event) {
       event.preventDefault();
-      const result = applyAddSubmission(state.tasks, {
+      const values = {
         title: fieldValue('task-title'),
         owner: fieldValue('task-owner'),
         dueDate: fieldValue('task-due'),
-      });
+      };
+      // A double-click or second Enter lands after reset, with every field empty.
+      if (ignoreUntouchedEmptySubmit && values.title.trim() === '' && values.owner.trim() === '' && values.dueDate.trim() === '') {
+        return;
+      }
+      const result = applyAddSubmission(state.tasks, values);
       showErrors(result.errors);
       if (!result.ok) {
+        ignoreUntouchedEmptySubmit = false;
         announce('');
         return;
       }
+      ignoreUntouchedEmptySubmit = true;
       // #5 calls saveTasks(state.tasks) here, before render.
       render();
       if (typeof form.reset === 'function') {
