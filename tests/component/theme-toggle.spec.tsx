@@ -43,6 +43,22 @@ test('ThemeToggle defaults to System, persists Light or Dark, and restores the b
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
 });
 
+test('hydration does not apply the system server snapshot', () => {
+  localStorage.clear();
+  document.documentElement.setAttribute('data-theme', 'dark');
+  const seen: string[] = [];
+  const observer = new MutationObserver(() => {
+    seen.push(document.documentElement.getAttribute('data-theme') || '');
+  });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  render(<HomePage />);
+  expect(screen.getByRole('button', { name: 'System' }).getAttribute('aria-pressed')).toBe('true');
+  expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  expect(seen).not.toContain('system');
+  expect(seen).toEqual([]);
+  observer.disconnect();
+});
+
 test('reading a saved theme does not rewrite data-theme', () => {
   localStorage.setItem(THEME_STORAGE_KEY, 'dark');
   document.documentElement.setAttribute('data-theme', 'dark');

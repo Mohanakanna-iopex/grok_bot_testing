@@ -1271,7 +1271,8 @@ function dispatchClick(page: Page, target: MountEvent['target'], detail?: number
 test('each task has a Done checkbox and a done task is visibly distinct', () => {
   const cardCss = fs.readFileSync(path.join(root, 'components/task-tracker.module.css'), 'utf8');
   assert.match(cardCss, /\.titleDone\s*\{[^}]*color:\s*var\(--muted\)/);
-  assert.match(cardCss, /text-decoration-line:\s*line-through/);
+  assert.match(cardCss, /\.titleDone\s*\{[^}]*text-decoration-line:\s*line-through/);
+  assert.doesNotMatch(cardCss, /\.title,\s*\.titleDone,\s*\.titleOverdue\s*\{[^}]*line-through/);
 
   const openTask = task({ id: 'open', title: 'Prepare Q1 report', done: false });
   const doneTask = task({ id: 'done', title: 'File taxes', owner: 'Amir', done: true });

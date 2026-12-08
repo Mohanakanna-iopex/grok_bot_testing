@@ -40,6 +40,16 @@ Switching the Pages source to GitHub Actions is an owner-only step at cutover (T
 
 To roll back, set the Pages source back to the branch and redeploy from the `v0.1.0` tag. Task data survives either way because the storage format is unchanged.
 
+## Security
+
+The export includes a `<meta http-equiv="Content-Security-Policy">` policy: `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'`. GitHub Pages cannot set response headers, and a meta policy cannot set `frame-ancestors`.
+
+Known limitation: Next.js writes the charset and viewport metas, two stylesheets, a script preload, and five same-origin scripts into `out/index.html` before that meta tag. The policy does not cover those earlier assets. They are files from this build, not third-party hosts. An end-to-end test records that list so a change in what precedes the policy is noticed. A hash-based policy that covers every script is a follow-up.
+
+## Tests
+
+`tests/support/mount.ts` is still here. Design §20 said to remove the v0.1.0 DOM controller in this pull request. The Next page does not import it. `tests/unit/tracker.spec.ts` still drives that controller for the ported cases, so deleting the helper would drop those tests. The React app is covered separately by the component and Playwright suites.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on pull requests and on pushes to `main`. The `checks` job lints, typechecks, runs Vitest, audits production dependencies (non-blocking), builds `out/`, and uploads it. The `e2e` job downloads that export and runs Playwright. Both jobs share the workflow concurrency group.

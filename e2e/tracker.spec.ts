@@ -55,14 +55,11 @@ async function expectSettledBackground(page: Page, color: string): Promise<void>
   await expect(page.locator('h1')).toHaveCSS('color', heading);
 }
 
-async function expectNoSeriousAxe(page: Page): Promise<void> {
+async function expectNoAxeViolations(page: Page): Promise<void> {
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
     .analyze();
-  const blocking = results.violations.filter((violation) => {
-    return violation.impact === 'serious' || violation.impact === 'critical';
-  });
-  expect(blocking, JSON.stringify(results.violations, null, 2)).toEqual([]);
+  expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
 }
 
 test('adds, toggles, filters, counts, and deletes a task', async ({ page }) => {
@@ -286,14 +283,14 @@ test('the page does not scroll sideways at 360px', async ({ page }) => {
   expect(widths.scrollWidth).toBeLessThanOrEqual(widths.clientWidth);
 });
 
-test('axe reports no serious or critical violations in light and dark', async ({ page }) => {
+test('axe reports no violations in light and dark', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await openApp(page);
   await expectSettledBackground(page, LIGHT_BG);
-  await expectNoSeriousAxe(page);
+  await expectNoAxeViolations(page);
   await page.getByRole('button', { name: 'Dark' }).click();
   await expectSettledBackground(page, DARK_BG);
-  await expectNoSeriousAxe(page);
+  await expectNoAxeViolations(page);
 
   await page.getByRole('button', { name: 'Light' }).click();
   await expectSettledBackground(page, LIGHT_BG);
@@ -306,10 +303,10 @@ test('axe reports no serious or critical violations in light and dark', async ({
   await expect(page.locator('[data-id="past"]')).toHaveCSS('opacity', '1');
   await expect(page.getByText('Overdue', { exact: true })).toHaveCSS('opacity', '1');
   await expectSettledBackground(page, LIGHT_BG);
-  await expectNoSeriousAxe(page);
+  await expectNoAxeViolations(page);
   await page.getByRole('button', { name: 'Dark' }).click();
   await expectSettledBackground(page, DARK_BG);
-  await expectNoSeriousAxe(page);
+  await expectNoAxeViolations(page);
 });
 
 test('axe stays clean with the storage notice and an overdue task', async ({ page }, testInfo) => {
@@ -345,10 +342,10 @@ test('axe stays clean with the storage notice and an overdue task', async ({ pag
   await expect(page.locator('#storage-notice')).toHaveText("Tasks can't be saved in this browser.");
   await expect(page.locator('[data-id="past"]').getByText('Overdue')).toBeVisible();
   await expectSettledBackground(page, LIGHT_BG);
-  await expectNoSeriousAxe(page);
+  await expectNoAxeViolations(page);
   await page.getByRole('button', { name: 'Dark' }).click();
   await expectSettledBackground(page, DARK_BG);
-  await expectNoSeriousAxe(page);
+  await expectNoAxeViolations(page);
   if (testInfo.project.name === 'chromium') {
     await page.screenshot({ path: 'test-results/export-notice-dark.png', fullPage: true });
     await page.evaluate(() => {
@@ -386,7 +383,101 @@ test('the exported page runs under the meta CSP', async ({ page }) => {
   const violations = await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp);
   expect(violations).toEqual([]);
   expect(consoleErrors.filter((line) => /content security policy/i.test(line))).toEqual([]);
+
+  const beforePolicy = await page.evaluate(() => {
+    const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+    const found: string[] = [];
+    if (!meta || !meta.parentElement) {
+      return found;
+    }
+    for (const child of meta.parentElement.children) {
+      if (child === meta) {
+        break;
+      }
+      if (child instanceof HTMLLinkElement && child.rel === 'stylesheet') {
+        found.push('stylesheet ' + new URL(child.href).pathname);
+      } else if (child instanceof HTMLLinkElement && child.rel === 'preload') {
+        found.push('preload ' + new URL(child.href).pathname);
+      } else if (child instanceof HTMLScriptElement && child.src) {
+        found.push('script ' + new URL(child.src).pathname);
+      } else if (child instanceof HTMLMetaElement) {
+        found.push('meta ' + (child.getAttribute('charset') ? 'charset' : child.getAttribute('name') || child.getAttribute('http-equiv') || 'meta'));
+      } else {
+        found.push(child.tagName.toLowerCase());
+      }
+    }
+    return found;
+  });
+  // Next emits these same-origin assets before the meta policy, so the policy
+  // does not cover them. The kinds are pinned so a new early asset fails here.
+  // A hash-based CSP that covers every script is a follow-up.
+  expect(beforePolicy.map((item) => item.split(' ')[0])).toEqual([
+    'meta',
+    'meta',
+    'stylesheet',
+    'stylesheet',
+    'preload',
+    'script',
+    'script',
+    'script',
+    'script',
+    'script',
+  ]);
+  const assets = beforePolicy.filter((item) => item !== 'meta charset' && !item.startsWith('meta '));
+  expect(assets).toHaveLength(8);
+  for (const item of assets) {
+    const path = item.split(' ')[1];
+    expect(path.startsWith('/grok_bot_testing/')).toBe(true);
+    expect(path.includes('://')).toBe(false);
+  }
 });
+
+test('forced colors keep open titles clear and selected controls visible', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active', colorScheme: 'light' });
+  await seed(page, [
+    task({ id: 'open', title: 'Write the QA plan', dueDate: localISO(0) }),
+    task({ id: 'overdue', title: 'Overdue review', dueDate: localISO(-2), createdAt: 2 }),
+    task({ id: 'done', title: 'Shipped thing', dueDate: localISO(-1), done: true, createdAt: 3 }),
+  ]);
+  await openApp(page);
+  await expect(page.locator('[data-id="open"] p').first()).toHaveCSS('text-decoration-line', 'none');
+  await expect(page.locator('[data-id="overdue"] p').first()).toHaveCSS('text-decoration-line', 'none');
+  await expect(page.locator('[data-id="done"] p').first()).toHaveCSS('text-decoration-line', 'line-through');
+
+  await page.getByRole('radio', { name: 'Open' }).check();
+  await expect(controlCue(page.locator('label').filter({ has: page.getByRole('radio', { name: 'Open' }) }))).resolves.toBe(true);
+  await expect(
+    controlCue(page.getByRole('button', { name: 'System' })),
+  ).resolves.toBe(true);
+
+  const border = await page.getByRole('button', { name: 'Add task' }).evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { width: style.borderTopWidth, line: style.borderTopStyle };
+  });
+  expect(border.width).toBe('1px');
+  expect(border.line).not.toBe('none');
+});
+
+async function controlCue(locator: ReturnType<Page['locator']>): Promise<boolean> {
+  return locator.evaluate((element) => {
+    const selected = getComputedStyle(element);
+    const group = element.parentElement;
+    const other = group
+      ? [...group.children].find((child) => child !== element && child instanceof HTMLElement)
+      : null;
+    const sibling = other instanceof HTMLElement ? getComputedStyle(other) : null;
+    const border =
+      selected.borderTopStyle !== 'none' &&
+      selected.borderTopWidth !== '0px' &&
+      (!sibling || selected.borderTopColor !== sibling.borderTopColor || selected.borderTopWidth !== sibling.borderTopWidth);
+    const outline = selected.outlineStyle !== 'none' && selected.outlineWidth !== '0px';
+    const system =
+      /highlight|canvas|buttontext|linktext/i.test(selected.backgroundColor + selected.color + selected.outlineColor) ||
+      (sibling !== null &&
+        (selected.backgroundColor !== sibling.backgroundColor || selected.color !== sibling.color));
+    return border || outline || system;
+  });
+}
 
 test('a Done double-click keeps focus on the checkbox the first click moved to', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
