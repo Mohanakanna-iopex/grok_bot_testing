@@ -171,6 +171,8 @@ test('user data is not written with HTML injection sinks', () => {
   assert.match(appSource, /'use strict'/);
   assert.doesNotMatch(nextSource, /innerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|dangerouslySetInnerHTML|new Function/);
   assert.doesNotMatch(nextSource, /new Date\(\s*(task\.dueDate|value|input\.dueDate|['"])/);
+  const themeInit = fs.readFileSync(path.join(root, 'public/theme-init.js'), 'utf8');
+  assert.doesNotMatch(themeInit, /innerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|dangerouslySetInnerHTML|new Function/);
   assert.match(fs.readFileSync(path.join(root, 'lib/domain.ts'), 'utf8'), /getFullYear\(\)/);
 });
 

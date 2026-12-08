@@ -1,10 +1,120 @@
+:root {
+  color-scheme: light dark;
+  --bg: #eef2f6;
+  --card: #ffffff;
+  --text: #1c2430;
+  --muted: #3d4c5c;
+  --line: #6b7c8f;
+  --accent: #0f3d6e;
+  --accent-contrast: #ffffff;
+  --focus: #0b6bcb;
+  --overdue: #b00020;
+  --error: #9d174d;
+  --notice-bg: #fff6e8;
+  --notice-text: #1c2430;
+  --notice-line: #8a5a12;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --motion-enter: 180ms;
+  --motion-toggle: 150ms;
+  --motion-exit: 180ms;
+  --motion-theme: 200ms;
+  --motion-badge: 180ms;
+  --motion-shift: 8px;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0f141c;
+  --card: #1b2230;
+  --text: #f3f6fb;
+  --muted: #c5d0de;
+  --line: #8b9cb3;
+  --accent: #9ec5ff;
+  --accent-contrast: #0b1220;
+  --focus: #8ec5ff;
+  --overdue: #ff8a8a;
+  --error: #ff9bb0;
+  --notice-bg: #3d3116;
+  --notice-text: #ffe8b0;
+  --notice-line: #e6c48a;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #0f141c;
+    --card: #1b2230;
+    --text: #f3f6fb;
+    --muted: #c5d0de;
+    --line: #8b9cb3;
+    --accent: #9ec5ff;
+    --accent-contrast: #0b1220;
+    --focus: #8ec5ff;
+    --overdue: #ff8a8a;
+    --error: #ff9bb0;
+    --notice-bg: #3d3116;
+    --notice-text: #ffe8b0;
+    --notice-line: #e6c48a;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  }
+}
+
+:root[data-theme='system'] {
+  color-scheme: light dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-enter: 0.01ms;
+    --motion-toggle: 0.01ms;
+    --motion-exit: 0.01ms;
+    --motion-theme: 0.01ms;
+    --motion-badge: 0.01ms;
+    --motion-shift: 0px;
+  }
+}
+
 *,
 *::before,
 *::after {
   box-sizing: border-box;
 }
 
+html {
+  background: var(--bg);
+}
+
 body {
   margin: 0;
-  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+  transition:
+    background-color var(--motion-theme) ease,
+    color var(--motion-theme) ease;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+fieldset {
+  min-inline-size: 0;
+}
+
+input[type='date'] {
+  min-inline-size: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
