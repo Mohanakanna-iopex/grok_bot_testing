@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import HomePage from '../../app/page';
-import { TaskTrackerApp } from '../../components/TaskTrackerApp';
+import { TaskTrackerApp, type RefCacheCounts } from '../../components/TaskTrackerApp';
 import styles from '../../components/task-tracker.module.css';
 import type { Task } from '../../lib/domain';
 import { STORAGE_KEY, STORAGE_NOTICE, STORAGE_RELOAD_NOTICE, backupKey, type StorageLike } from '../../lib/storage';
@@ -190,6 +190,37 @@ test('P2 marks a task done and P3 deletes it with the v0.1.0 names and focus ord
   expect(document.activeElement).toBe(screen.getByLabelText('Title'));
   const emptied = JSON.parse(store.data[STORAGE_KEY]) as { version: number; tasks: Task[] };
   expect(emptied).toEqual({ version: 1, tasks: [] });
+});
+
+test('deleting a task drops its ref callbacks, and hiding one does not', () => {
+  const store = memoryStorage({
+    [STORAGE_KEY]: envelope([
+      task({ id: 'a', title: 'Prepare Q1 report', done: false }),
+      task({ id: 'b', title: 'File taxes', owner: 'Amir', done: true }),
+    ]),
+  });
+  const counts: RefCacheCounts[] = [];
+  render(
+    <TaskTrackerApp
+      storage={store}
+      onRefCaches={(next) => {
+        counts.push(next);
+      }}
+    />,
+  );
+  const latest = () => counts[counts.length - 1];
+  expect(latest()).toEqual({ done: 2, delete: 2 });
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Open' }));
+  expect(screen.queryByText('File taxes')).toBeNull();
+  expect(latest()).toEqual({ done: 2, delete: 2 });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete task Prepare Q1 report' }), { detail: 1 });
+  expect(latest()).toEqual({ done: 1, delete: 1 });
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Done' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete task File taxes' }), { detail: 1 });
+  expect(latest()).toEqual({ done: 0, delete: 0 });
 });
 
 test('a double-click does not delete the task that moves under the pointer', () => {

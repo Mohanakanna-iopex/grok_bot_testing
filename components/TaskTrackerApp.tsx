@@ -24,6 +24,7 @@ type TaskTrackerAppProps = {
   storage?: StorageLike | null;
   now?: NowFn;
   clock?: TodayClock;
+  onRefCaches?: (counts: RefCacheCounts) => void;
 };
 
 type MovedFocus = {
@@ -32,13 +33,28 @@ type MovedFocus = {
   previousId: string;
 };
 
-export function TaskTrackerApp({ storage, now, clock }: TaskTrackerAppProps) {
+export type RefCacheCounts = {
+  done: number;
+  delete: number;
+};
+
+function pruneMissingIds<T>(cache: Map<string, T>, liveIds: ReadonlySet<string>): void {
+  for (const id of cache.keys()) {
+    if (!liveIds.has(id)) {
+      cache.delete(id);
+    }
+  }
+}
+
+export function TaskTrackerApp({ storage, now, clock, onRefCaches }: TaskTrackerAppProps) {
   const store = useTaskStore({ storage, now });
   const today = useToday(clock);
   const [filter, setFilter] = useState<TaskFilter>('all');
   const titleRef = useRef<HTMLInputElement>(null);
   const doneRefs = useRef(new Map<string, HTMLInputElement>());
   const deleteRefs = useRef(new Map<string, HTMLButtonElement>());
+  const doneRefCallbacks = useRef(new Map<string, RefCallback<HTMLInputElement>>());
+  const deleteRefCallbacks = useRef(new Map<string, RefCallback<HTMLButtonElement>>());
   const pendingDoneFocus = useRef<string | null>(null);
   const pendingMovedFocus = useRef<MovedFocus | null>(null);
   const [announcement, setAnnouncement] = useState<Announcement>({ id: 0, text: '' });
@@ -50,6 +66,14 @@ export function TaskTrackerApp({ storage, now, clock }: TaskTrackerAppProps) {
   }
 
   useLayoutEffect(() => {
+    // A null ref also runs when a filter hides a task that still exists, so the
+    // callback caches are pruned from the committed task ids instead.
+    const liveIds = new Set(store.tasks.map((task) => task.id));
+    pruneMissingIds(doneRefCallbacks.current, liveIds);
+    pruneMissingIds(deleteRefCallbacks.current, liveIds);
+    pruneMissingIds(doneRefs.current, liveIds);
+    pruneMissingIds(deleteRefs.current, liveIds);
+
     const doneId = pendingDoneFocus.current;
     if (doneId) {
       pendingDoneFocus.current = null;
@@ -71,6 +95,12 @@ export function TaskTrackerApp({ storage, now, clock }: TaskTrackerAppProps) {
       } else if (titleRef.current) {
         titleRef.current.focus();
       }
+    }
+    if (onRefCaches) {
+      onRefCaches({
+        done: doneRefCallbacks.current.size,
+        delete: deleteRefCallbacks.current.size,
+      });
     }
   });
 
@@ -114,9 +144,6 @@ export function TaskTrackerApp({ storage, now, clock }: TaskTrackerAppProps) {
       result.saved ? 'Task deleted' : "Task deleted for this visit only. Tasks can't be saved in this browser.",
     );
   }
-
-  const doneRefCallbacks = useRef(new Map<string, RefCallback<HTMLInputElement>>());
-  const deleteRefCallbacks = useRef(new Map<string, RefCallback<HTMLButtonElement>>());
 
   const doneRef = useCallback((id: string) => {
     const cached = doneRefCallbacks.current.get(id);
