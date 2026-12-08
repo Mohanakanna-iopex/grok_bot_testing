@@ -8,7 +8,7 @@
 | **Baseline** | `main` at `8383ad9`, tagged `v0.1.0` (release published 2026-12-08 13:06 IST) |
 | **Previous design** | [`docs/design/task-tracker-v1.md`](task-tracker-v1.md) (merged in #8) |
 | **Author** | Solution Architect (SDLC bot team) |
-| **Status** | Approved on 2026-12-08 by Mohanakanna. Q2 and Q3 are decided (the recommended defaults, §17). Implementation deviations from PR A ([#21](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/21)) are agreed (§20). |
+| **Status** | Approved on 2026-12-08 by Mohanakanna. Q2 and Q3 are decided (the recommended defaults, §17). Implementation deviations from PR A ([#21](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/21)), PR B ([#22](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/22)) and PR C ([#24](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/24)) are agreed (§20). |
 
 All statements about the current system cite files on `main` at `8383ad9`. Line numbers refer to that commit.
 
@@ -114,7 +114,7 @@ RootLayout (server)
       │   ├─ <AddTaskForm onAdd>               labels, inline errors, aria-describedby, 500 ms repeat guard
       │   ├─ <FilterBar value onChange>        <fieldset><legend>Show</legend> radios All/Open/Done
       │   ├─ <StorageNotice state>             always in DOM, role="status"; text set when storage fails
-      │   ├─ <TaskCounts counts>               "3 tasks · 1 open · 2 done"
+      │   ├─ <TaskCounts counts>               hidden while loading; pluralized, e.g. "1 task · 1 open · 0 done" (§8)
       │   ├─ <TaskList aria-label="Tasks">     <ul>; loading placeholder before hydration
       │   │   └─ <TaskCard task overdue>       <li> card
       │   │       ├─ <DoneCheckbox>            name: Mark "<title>" as done; visible "Done"
@@ -130,10 +130,10 @@ DOM ids from v0.1.0 (`task-form`, `task-title`, `task-owner`, `task-due`, `filte
 ## 5. State management
 
 - **No external state library.** `useReducer` in `useTaskStore` holds `{status: 'loading'|'ready', tasks, storage: {available, safeToSave, keepStoredRaw, pendingBackup}}`. The filter (`'all'|'open'|'done'`) is a separate `useState` in `TaskTrackerApp`, initialised to `'all'` and **not persisted** (#7 AC2; v1 §6 #5).
-- **Hydration:** a `useEffect` on mount calls `readStoredState()` and dispatches `hydrated`. Until then, the list shows a placeholder with no tasks, and actions are disabled. This takes one frame.
+- **Hydration:** a `useEffect` on mount calls `readStoredState()` and dispatches `hydrated`. Until then, the list shows a placeholder with no tasks, actions are disabled, and `#task-counts` stays hidden. The counts line appears once the list is ready, including when the list is empty (§8). This takes one frame.
 - **Persistence happens in the command, not in an effect.** Each command (`add`, `toggle`, `remove`) computes the next task list with the `lib/domain.ts` functions, calls `persist(next)` synchronously, dispatches the new state, and **returns `{saved: boolean}`** to the caller. The caller chooses the announcement from that result (§9). Saving from a `useEffect([tasks])` is rejected: it would save on hydrate (clobbering an unknown version, see v1 §4.3), and the save result wouldn't be known when the announcement is made, which is #16's root cause in a React shape.
 - **Immutable updates.** Domain functions return new arrays and objects. The v0.1.0 versions mutate (`tasks.push`, `splice`, `app.js` 134, 152) and are re-expressed as pure functions with the same contracts. PR A keeps the in-place mutation, because the 48 ported tests assert it. The immutable versions land in PR B together with `useTaskStore` (§20).
-- **Focus management** is kept per v0.1.0: Title after add, the same checkbox after toggle, next/previous Delete or Title after delete. It's done with refs keyed by task id and applied in `useLayoutEffect` after the list commits.
+- **Focus management** is kept per v0.1.0: Title after add, the same checkbox after toggle, next/previous Delete or Title after delete. If the toggled row drops out of the current filter, focus follows the delete order instead: the next visible checkbox, then the previous one, then the Title field (§20). It's done with refs keyed by task id and applied in `useLayoutEffect` after the list commits.
 
 ## 6. Data model and storage
 
@@ -155,12 +155,12 @@ v2 reads and writes `iopexTaskTracker.v1` with `{version:1, tasks}` and **does n
 
 | Situation | v2 behaviour |
 |---|---|
-| Storage getter throws or is missing | `available:false`. The notice shows on mount, and tasks stay in memory for the session. (Same as `app.js` 365–378.) |
+| Storage getter throws or is missing | `available:false`. The notice shows on mount, and tasks stay in memory for the session. (Same as `app.js` 365–378.) A failed read on load blocks saving until the page is reloaded, not just for one action (§20). |
 | Key absent | `[]`, safe to save. |
 | Corrupt (JSON error, not a plain object, `tasks` not an array) | Back up once to `.corrupt-<stamp>`, deduplicated by content, with suffixes `-1`…`-7`. If the backup fails, set `keepStoredRaw`, show the notice, and never overwrite the main key until a later mutation manages to write the backup. (Same as `app.js` 276–399, 735–770.) |
 | Unknown `version` | **Changed (decided, §6.4 A):** return `[]`, don't write on load, and on the first mutation back up the raw value to `.unsupported-<stamp>` before writing v1. If that backup fails, behave like `keepStoredRaw`. |
 | Entries invalid or duplicated | **Changed (decided, §6.4 B):** see below. |
-| Backup guard (Code Reviewer nit on app.js:618) | **New:** a deferred backup copies only if the main key still equals the raw string seen at load. If another tab has changed it since, don't back up and don't overwrite. Show the notice and ask for a reload (§9). |
+| Backup guard (Code Reviewer nit on app.js:618) | **New:** a deferred backup copies only if the main key still equals the raw string seen at load. If another tab has changed it since, don't back up and don't overwrite. A cross-tab conflict blocks saving until the page is reloaded, not just for that one action. Show the notice and ask for a reload (§9, §20). |
 
 ### 6.4 Handling the two #15 review edge cases (**decided 2026-12-08**)
 
@@ -178,6 +178,8 @@ Code Reviewer's review of PR #15 ([review 6235210782](https://github.com/Mohanak
 
 With A and B, no stored byte is lost without a copy. Backups never expire automatically. Cleaning them up is out of scope (Q6).
 
+A cross-tab conflict, or a failed read on load, blocks saving until the page is reloaded, not just for one action (§6.3, §20).
+
 ### 6.5 Save
 
 `saveTasks(tasks)` writes `JSON.stringify({version:1, tasks})` and returns `false` instead of throwing. Storage is injected (an interface with `getItem`/`setItem`/`key`/`length`) so tests can simulate quota errors, a throwing getter, and full backup slots, like the existing tests at `test/tracker.test.js` 238–553.
@@ -187,13 +189,13 @@ With A and B, no stored byte is lost without a copy. Backups never expire automa
 - `isOverdue(task, today) = !task.done && task.dueDate < today`, where `today = todayLocalISO()` is built from the browser's **local** `getFullYear/getMonth/getDate` (ported from `app.js` 36–61). It is a string comparison. Never use `new Date('YYYY-MM-DD')`, which parses as UTC and shifts the day in IST.
 - `useToday()` keeps `today` in state. It recomputes on `visibilitychange` (tab shown) and `focus`, and sets a timeout for the next local midnight, so cards update without user action. This replaces v1's "next render" behaviour.
 - **Visuals (per v1 Q9, approved):** the card title and due date use `--overdue` text colour, the card gets a red left border, and a visible **"Overdue"** text badge appears, so colour is not the only cue. Done tasks are never overdue.
-- Contrast: `--overdue` must reach ≥ 4.5:1 against the card background in both themes. Light uses `#b00020` on `#ffffff` (from `styles.css` 11; ≈ 7:1). For dark, a lighter red such as `#ff8a8a` on `#1b2230` is proposed, to be verified with the axe run and a contrast check.
+- Contrast: `--overdue` must reach ≥ 4.5:1 against the card background in both themes. Light uses `#b00020` on `#ffffff` (from `styles.css` 11; ≈ 7:1). For dark, a lighter red such as `#ff8a8a` on `#1b2230` is proposed, to be verified with the axe run and a contrast check. PR C uses the light `#b00020` overdue treatment. The dark-mode overdue colour lands in PR D (§20).
 
 ## 8. Filters (#7)
 
-- `<fieldset id="filter"><legend>Show</legend>` with three native radios (`all`/`open`/`done`). All is checked on load. Native radios give arrow-key navigation and the correct semantics for free, and they are styled as a segmented control (≥ 44×44px targets).
+- `<fieldset id="filter"><legend>Show</legend>` with three native radios (`all`/`open`/`done`). All is checked on load. Native radios give arrow-key navigation and the correct semantics for free, with ≥ 44×44px targets. PR C uses the v0.1.0 fieldset. The segmented-control look lands in PR D (§20).
 - `filterTasks` and `emptyStateMessage` are ported unchanged (`app.js` 63–78, 173–184). An unknown value is treated as `all`.
-- A counts line, `#task-counts`, always shows "N tasks · X open · Y done" (v1 Q5), so a task added while a filter hides it is still accounted for. The filter stays as selected after an add (v1 Q5 default).
+- `#task-counts` is hidden while the loading placeholder shows, then appears, including when the list is empty. The line pluralizes the task word, for example "1 task · 1 open · 0 done" and "3 tasks · 1 open · 2 done" (v1 Q5), so a task added while a filter hides it is still accounted for. The filter stays as selected after an add (v1 Q5 default).
 - Changing the filter announces nothing. The counts line and the visible list are enough, and this avoids live-region noise.
 
 ## 9. Failed-save announcement (#16)
@@ -214,7 +216,7 @@ With A and B, no stored byte is lost without a copy. Backups never expire automa
 
 ## 10. UI design
 
-- **Layout:** a single centred column with `max-width: 46rem` (the same as `styles.css`). The header holds the title and the theme toggle. Next comes the add form as a card: fields stack below 48rem and form a 4-column grid at ≥ 48rem, as today. Then the filter segmented control with the counts line, then the task cards.
+- **Layout:** a single centred column with `max-width: 46rem` (the same as `styles.css`). The header holds the title and the theme toggle. Next comes the add form as a card: fields stack below 48rem and form a 4-column grid at ≥ 48rem, as today. Then the filter with the counts line, then the task cards. The segmented-control look for the filter lands in PR D; PR C uses the v0.1.0 fieldset (§8, §20).
 - **Cards:** each task is an `<li>` card with a rounded 12px radius, a subtle border and shadow, and padding of 1rem (0.75rem at ≤ 360px). Row 1 holds the Done checkbox and the title, which wraps (`overflow-wrap: anywhere` so 200-character words don't overflow). Row 2 holds Owner · Due and the Overdue badge. The Delete button sits at the end and moves below on narrow screens. Done cards are muted with a struck-through title (not colour alone, as in v1).
 - **Design tokens:** CSS custom properties in `globals.css`, starting from the v0.1.0 palette (`styles.css` 3–14), with a dark set added. The font is the system font stack, because no external fonts are allowed (v1 §10).
 - **Dark mode:**
@@ -227,7 +229,7 @@ With A and B, no stored byte is lost without a copy. Backups never expire automa
   - A card enters with fade plus 8px slide-up, 180ms.
   - Toggling done animates the strike-through and opacity, 150ms.
   - On delete, the card collapses (fade, then height via the `grid-template-rows: 1fr→0fr` trick), 180ms. The task is removed from state **immediately**, so storage, the announcement and focus aren't delayed. The exiting element is a short-lived visual clone kept by `TaskList`.
-  - The overdue badge fades in, and the theme switch transitions colours over 200ms.
+  - The overdue badge fade-in lands in PR D (§20). The theme switch transitions colours over 200ms.
   - Under `@media (prefers-reduced-motion: reduce)`, all durations become `0.01ms` and transforms are removed.
   - Only `opacity` and `transform` are animated, apart from the collapse.
 
@@ -398,6 +400,8 @@ Total is roughly 8–9 developer-days.
 
 ## 20. Implementation deviations (agreed)
 
+### PR A (#21)
+
 Developer raised these in PR A ([#21](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/21)), and Mohanakanna approved them. They set sequencing and pins for the build. The target behaviour in the sections above stays as written.
 
 - `test.yml` stays alongside the new `ci.yml` until PR E, so the live v0.1.0 tests keep running.
@@ -406,3 +410,18 @@ Developer raised these in PR A ([#21](https://github.com/Mohanakanna-iopex/grok_
 - ESLint is pinned at 9.39.5, because the plugins in `eslint-config-next@16.5.1` only support ESLint 9.
 - Vitest files are named `*.spec.ts`, because Node 22's `node --test` would also collect `*.test.ts`.
 - CI runs `node --test "test/**/*.js"`, because `node --test test/` fails on Node 22/24 (it loads `test/` as a module).
+
+### PR B (#22) / PR C (#24)
+
+Mohanakanna approved these on 2026-12-08.
+
+From PR C ([#24](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/24)):
+
+- The segmented-control filter look, the dark-mode overdue colour and the overdue badge fade are deferred to PR D. PR C uses the v0.1.0 fieldset with 44px targets and a light `#b00020` overdue treatment.
+- Focus after a toggle stays on the same checkbox. If that row drops out of the current filter, focus follows the delete order instead: the next visible checkbox, then the previous one, then the Title field.
+- `#task-counts` is hidden while the loading placeholder shows, then appears, including when the list is empty.
+- The counts line is pluralized, for example "1 task · 1 open · 0 done".
+
+From PR B ([#22](https://github.com/Mohanakanna-iopex/grok_bot_testing/pull/22)), requested by Code Reviewer:
+
+- A cross-tab conflict, or a failed read on load, blocks saving until the page is reloaded, not just for one action (§6.3, §6.4).
