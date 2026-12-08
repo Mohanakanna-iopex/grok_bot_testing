@@ -33,3 +33,19 @@
   outline-offset: 2px;
   z-index: 1;
 }
+
+@media (forced-colors: active) {
+  .option[aria-pressed='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .option[aria-pressed='true']:focus-visible {
+    forced-color-adjust: none;
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+}

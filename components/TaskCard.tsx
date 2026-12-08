@@ -12,9 +12,18 @@ type TaskCardProps = {
   deleteRef: RefCallback<HTMLButtonElement>;
   onToggle: (id: string, done: boolean, detail: number) => void;
   onDelete: (id: string, event: MouseEvent<HTMLButtonElement>) => void;
+  onSwallowedFocus: (id: string) => void;
 };
 
-export function TaskCard({ task, overdue, doneRef, deleteRef, onToggle, onDelete }: TaskCardProps) {
+export function TaskCard({
+  task,
+  overdue,
+  doneRef,
+  deleteRef,
+  onToggle,
+  onDelete,
+  onSwallowedFocus,
+}: TaskCardProps) {
   const clickDetail = useRef(0);
   const doneName = 'Mark "' + task.title + '" as done';
   const deleteName = 'Delete task ' + task.title;
@@ -29,15 +38,21 @@ export function TaskCard({ task, overdue, doneRef, deleteRef, onToggle, onDelete
       event.currentTarget instanceof HTMLInputElement
         ? event.currentTarget
         : event.currentTarget.querySelector('input');
-    if (!input) {
-      return;
-    }
     const done = task.done;
+    const id = task.id;
     // The checkbox flips before this listener. Restoring it here can be undone
     // by the click's canceled activation, so put the controlled value back
-    // after the click finishes and before the next paint.
+    // after the click finishes and before the next paint. preventDefault also
+    // cancels the activation that would refocus the checkbox, so the same
+    // microtask puts focus back: this row's box if it is still rendered, else
+    // the next visible checkbox, the previous one, or Title.
     queueMicrotask(() => {
-      input.checked = done;
+      if (input && input.isConnected) {
+        input.checked = done;
+        input.focus();
+        return;
+      }
+      onSwallowedFocus(id);
     });
   }
 

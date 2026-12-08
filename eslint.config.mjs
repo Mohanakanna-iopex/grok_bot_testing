@@ -8,7 +8,7 @@ const config = [
     },
   },
   {
-    ignores: ['coverage/**', 'test/**', 'app.js'],
+    ignores: ['coverage/**', 'out/**', '.next/**', 'playwright-report/**', 'test-results/**', 'blob-report/**'],
   },
 ];
 

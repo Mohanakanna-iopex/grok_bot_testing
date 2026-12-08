@@ -56,6 +56,14 @@ function installMatchMedia(reduced: boolean) {
   });
 }
 
+function rowMarks(): string[] {
+  const list = document.getElementById('task-list');
+  if (!list) {
+    return [];
+  }
+  return [...list.children].map((child) => child.getAttribute('data-exiting') || child.getAttribute('data-id') || '');
+}
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -87,6 +95,7 @@ test('delete keeps a hidden exit clone, then drops it, and a filter does not', (
   fireEvent.click(screen.getByRole('button', { name: 'Delete task Prepare Q1 report' }), { detail: 1 });
   const exiting = document.querySelector('[data-exiting]');
   expect(exiting?.getAttribute('data-exiting')).toBe('a');
+  expect(rowMarks()).toEqual(['a', 'b']);
   expect(exiting?.getAttribute('aria-hidden')).toBe('true');
   expect(exiting?.hasAttribute('inert')).toBe(true);
   expect(exiting?.className).toContain(styles.exitSlot);
@@ -99,6 +108,27 @@ test('delete keeps a hidden exit clone, then drops it, and a filter does not', (
   });
   expect(document.querySelector('[data-exiting]')).toBeNull();
   expect(screen.queryByText('Prepare Q1 report')).toBeNull();
+});
+
+test('a deleted card collapses where it was, not after the last card', () => {
+  installMatchMedia(false);
+  vi.useFakeTimers();
+  render(
+    <TaskTrackerApp
+      storage={memoryStorage({
+        [STORAGE_KEY]: JSON.stringify({
+          version: 1,
+          tasks: ['a', 'b', 'c', 'd'].map((id, index) =>
+            task({ id, title: id.toUpperCase(), createdAt: index + 1 }),
+          ),
+        }),
+      })}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Delete task B' }), { detail: 1 });
+  expect(rowMarks()).toEqual(['a', 'b', 'c', 'd']);
+  expect(document.getElementById('task-list')?.children[1]?.getAttribute('data-exiting')).toBe('b');
+  expect(screen.getByRole('button', { name: 'Delete task C' })).toBeTruthy();
 });
 
 test('reduced motion removes the card immediately', () => {

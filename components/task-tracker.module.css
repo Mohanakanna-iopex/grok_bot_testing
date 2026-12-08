@@ -49,7 +49,7 @@
 
 .formGrid button {
   padding: 0.5rem 0.9rem;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 6px;
   background: var(--accent);
   color: var(--accent-contrast);
@@ -143,17 +143,15 @@
   min-width: 0;
   overflow-wrap: anywhere;
   font-weight: 600;
-  text-decoration-line: line-through;
-  text-decoration-color: transparent;
+  text-decoration-line: none;
   transition:
     color var(--motion-toggle) ease,
-    opacity var(--motion-toggle) ease,
-    text-decoration-color var(--motion-toggle) ease;
+    opacity var(--motion-toggle) ease;
 }
 
 .titleDone {
   color: var(--muted);
-  text-decoration-color: var(--muted);
+  text-decoration-line: line-through;
   animation: done-in var(--motion-toggle) ease;
 }
 
@@ -335,10 +333,12 @@
 @keyframes done-in {
   from {
     opacity: 0.72;
+    text-decoration-color: transparent;
   }
 
   to {
     opacity: 1;
+    text-decoration-color: var(--muted);
   }
 }
 
@@ -414,5 +414,35 @@
   .badge,
   .titleDone {
     transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .title,
+  .titleOverdue {
+    text-decoration-line: none;
+  }
+
+  .titleDone {
+    text-decoration-line: line-through;
+    text-decoration-color: CanvasText;
+  }
+
+  .choice:has(input:checked) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .choice:has(input:focus-visible) {
+    forced-color-adjust: none;
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+
+  .formGrid button {
+    border-color: ButtonText;
   }
 }

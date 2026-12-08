@@ -132,6 +132,47 @@ export function TaskTrackerApp({ storage, now, clock }: TaskTrackerAppProps) {
 
   const deleteRef = useCallback((id: string) => deleteRefs.current.refFor(id), []);
 
+  const focusSwallowedToggle = useCallback((id: string) => {
+    const own = doneRefs.current.get(id);
+    if (own && own.isConnected) {
+      own.focus();
+      return;
+    }
+    const visible = filterTasks(store.tasks, filter);
+    let nextId = '';
+    let previousId = '';
+    if (visible.some((task) => task.id === id)) {
+      const neighbors = adjacentTaskIds(visible, id);
+      nextId = neighbors.nextId;
+      previousId = neighbors.previousId;
+    } else {
+      let seen = false;
+      for (const task of store.tasks) {
+        if (task.id === id) {
+          seen = true;
+          continue;
+        }
+        if (!matchesFilter(filter, task.done)) {
+          continue;
+        }
+        if (!seen) {
+          previousId = task.id;
+        } else if (!nextId) {
+          nextId = task.id;
+        }
+      }
+    }
+    const next = nextId ? doneRefs.current.get(nextId) : undefined;
+    const previous = previousId ? doneRefs.current.get(previousId) : undefined;
+    if (next && next.isConnected) {
+      next.focus();
+    } else if (previous && previous.isConnected) {
+      previous.focus();
+    } else if (titleRef.current) {
+      titleRef.current.focus();
+    }
+  }, [filter, store.tasks]);
+
   const ready = store.status === 'ready';
   const notice: NoticeMode = store.notice;
   const visibleTasks = filterTasks(store.tasks, filter);
@@ -158,6 +199,7 @@ export function TaskTrackerApp({ storage, now, clock }: TaskTrackerAppProps) {
         deleteRef={deleteRef}
         onToggle={handleToggle}
         onDelete={handleDelete}
+        onSwallowedFocus={focusSwallowedToggle}
       />
       <EmptyState message={emptyMessage} />
       <LiveAnnouncer announcement={announcement} />

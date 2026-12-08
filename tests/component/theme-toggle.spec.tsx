@@ -13,8 +13,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test('ThemeToggle defaults to System, persists Light or Dark, and restores it', () => {
+test('ThemeToggle defaults to System, persists Light or Dark, and restores the buttons', () => {
   localStorage.clear();
+  document.documentElement.setAttribute('data-theme', 'system');
   const view = render(<HomePage />);
   expect(screen.getByRole('group', { name: 'Theme' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'System' }).getAttribute('aria-pressed')).toBe('true');
@@ -29,7 +30,7 @@ test('ThemeToggle defaults to System, persists Light or Dark, and restores it', 
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
 
   view.unmount();
-  document.documentElement.removeAttribute('data-theme');
+  document.documentElement.setAttribute('data-theme', 'dark');
   render(<HomePage />);
   expect(screen.getByRole('button', { name: 'Dark' }).getAttribute('aria-pressed')).toBe('true');
   expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
@@ -42,8 +43,40 @@ test('ThemeToggle defaults to System, persists Light or Dark, and restores it', 
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
 });
 
+test('hydration does not apply the system server snapshot', () => {
+  localStorage.clear();
+  document.documentElement.setAttribute('data-theme', 'dark');
+  const seen: string[] = [];
+  const observer = new MutationObserver(() => {
+    seen.push(document.documentElement.getAttribute('data-theme') || '');
+  });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  render(<HomePage />);
+  expect(screen.getByRole('button', { name: 'System' }).getAttribute('aria-pressed')).toBe('true');
+  expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  expect(seen).not.toContain('system');
+  expect(seen).toEqual([]);
+  observer.disconnect();
+});
+
+test('reading a saved theme does not rewrite data-theme', () => {
+  localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+  document.documentElement.setAttribute('data-theme', 'dark');
+  const seen: string[] = [];
+  const observer = new MutationObserver(() => {
+    seen.push(document.documentElement.getAttribute('data-theme') || '');
+  });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  render(<HomePage />);
+  expect(screen.getByRole('button', { name: 'Dark' }).getAttribute('aria-pressed')).toBe('true');
+  expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  expect(seen).toEqual([]);
+  observer.disconnect();
+});
+
 test('an unknown saved theme falls back to System', () => {
   localStorage.setItem(THEME_STORAGE_KEY, 'blue');
+  document.documentElement.setAttribute('data-theme', 'system');
   render(<ThemeToggle />);
   expect(screen.getByRole('button', { name: 'System' }).getAttribute('aria-pressed')).toBe('true');
   expect(document.documentElement.getAttribute('data-theme')).toBe('system');
@@ -66,7 +99,8 @@ test('a failure to save the theme still switches it', () => {
   expect(data[THEME_STORAGE_KEY]).toBeUndefined();
 });
 
-test('a blocked theme read stays on System', () => {
+test('a blocked theme read stays on System and leaves data-theme alone', () => {
+  document.documentElement.setAttribute('data-theme', 'dark');
   const storage: StorageLike = {
     getItem() {
       throw new Error('blocked');
@@ -75,5 +109,5 @@ test('a blocked theme read stays on System', () => {
   };
   render(<ThemeToggle storage={storage} />);
   expect(screen.getByRole('button', { name: 'System' }).getAttribute('aria-pressed')).toBe('true');
-  expect(document.documentElement.getAttribute('data-theme')).toBe('system');
+  expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
 });
