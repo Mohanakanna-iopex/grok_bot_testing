@@ -77,8 +77,13 @@ test('millisecondsUntilLocalMidnight waits until the next local midnight', () =>
 test('overdue styling uses text colour and a left border, not colour alone', () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const css = fs.readFileSync(path.join(root, 'components/task-tracker.module.css'), 'utf8');
-  assert.match(css, /\.titleOverdue,\s*\.dueOverdue,\s*\.badge\s*\{[^}]*color:\s*#b00020/);
-  assert.match(css, /\.taskOverdue\s*\{[^}]*border-left:\s*4px solid #b00020/);
-  assert.match(css, /\.badge\s*\{[^}]*margin-left:\s*0\.5rem/);
+  const globals = fs.readFileSync(path.join(root, 'app/globals.css'), 'utf8');
+  assert.match(css, /\.titleOverdue,\s*\.dueOverdue,\s*\.badge\s*\{[^}]*color:\s*var\(--overdue\)/);
+  assert.match(css, /\.taskOverdue\s*\{[^}]*border-left-color:\s*var\(--overdue\)/);
+  assert.match(css, /\.meta\s*\{[^}]*gap:\s*0\.25rem 0\.5rem/);
   assert.match(css, /\.choice\s*\{[^}]*min-width:\s*2\.75rem;\s*min-height:\s*2\.75rem/);
+  assert.match(css, /\.due,\s*\.dueOverdue\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.choice:has\(input:checked\)/);
+  assert.match(globals, /--overdue:\s*#b00020/);
+  assert.match(globals, /--overdue:\s*#ff8a8a/);
 });

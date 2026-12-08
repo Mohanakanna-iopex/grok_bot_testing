@@ -63,22 +63,22 @@ export function TaskCard({ task, overdue, doneRef, deleteRef, onToggle, onDelete
         <span className={styles.visuallyHidden}>{doneName}</span>
         <span aria-hidden="true">Done</span>
       </label>
-      <div className={styles.body}>
-        <p className={titleClass}>{task.title}</p>
-        <p className={styles.meta}>
-          <span className={styles.visuallyHidden}>Owner </span>
-          <span className={styles.owner}>{task.owner}</span>
+      <p className={titleClass}>{task.title}</p>
+      <p className={styles.meta}>
+        <span className={styles.visuallyHidden}>Owner </span>
+        <span className={styles.owner}>{task.owner}</span>
+        <span className={styles.sep} aria-hidden="true">
           {' · '}
-          <span className={styles.visuallyHidden}>Due </span>
-          <span className={overdue ? styles.dueOverdue : styles.due}>{task.dueDate}</span>
-          {overdue ? (
-            <>
-              {' '}
-              <OverdueBadge />
-            </>
-          ) : null}
-        </p>
-      </div>
+        </span>
+        <span className={styles.visuallyHidden}>Due </span>
+        <span className={overdue ? styles.dueOverdue : styles.due}>{task.dueDate}</span>
+        {overdue ? (
+          <>
+            <span className={styles.visuallyHidden}> </span>
+            <OverdueBadge />
+          </>
+        ) : null}
+      </p>
       <button
         ref={deleteRef}
         type="button"

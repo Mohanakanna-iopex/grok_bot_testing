@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { useTaskStore, type NoticeMode } from '../hooks/useTaskStore';
 import { useToday, type TodayClock } from '../hooks/useToday';
 import {
@@ -10,7 +10,9 @@ import {
   matchesFilter,
   type TaskFilter,
 } from '../lib/domain';
+import { createControlRefCache } from '../lib/control-refs';
 import type { NowFn, StorageLike } from '../lib/storage';
+
 import { AddTaskForm } from './AddTaskForm';
 import { EmptyState } from './EmptyState';
 import { FilterBar } from './FilterBar';
@@ -24,7 +26,6 @@ type TaskTrackerAppProps = {
   storage?: StorageLike | null;
   now?: NowFn;
   clock?: TodayClock;
-  onRefCaches?: (counts: RefCacheCounts) => void;
 };
 
 type MovedFocus = {
@@ -33,28 +34,13 @@ type MovedFocus = {
   previousId: string;
 };
 
-export type RefCacheCounts = {
-  done: number;
-  delete: number;
-};
-
-function pruneMissingIds<T>(cache: Map<string, T>, liveIds: ReadonlySet<string>): void {
-  for (const id of cache.keys()) {
-    if (!liveIds.has(id)) {
-      cache.delete(id);
-    }
-  }
-}
-
-export function TaskTrackerApp({ storage, now, clock, onRefCaches }: TaskTrackerAppProps) {
+export function TaskTrackerApp({ storage, now, clock }: TaskTrackerAppProps) {
   const store = useTaskStore({ storage, now });
   const today = useToday(clock);
   const [filter, setFilter] = useState<TaskFilter>('all');
   const titleRef = useRef<HTMLInputElement>(null);
-  const doneRefs = useRef(new Map<string, HTMLInputElement>());
-  const deleteRefs = useRef(new Map<string, HTMLButtonElement>());
-  const doneRefCallbacks = useRef(new Map<string, RefCallback<HTMLInputElement>>());
-  const deleteRefCallbacks = useRef(new Map<string, RefCallback<HTMLButtonElement>>());
+  const doneRefs = useRef(createControlRefCache<HTMLInputElement>());
+  const deleteRefs = useRef(createControlRefCache<HTMLButtonElement>());
   const pendingDoneFocus = useRef<string | null>(null);
   const pendingMovedFocus = useRef<MovedFocus | null>(null);
   const [announcement, setAnnouncement] = useState<Announcement>({ id: 0, text: '' });
@@ -66,13 +52,11 @@ export function TaskTrackerApp({ storage, now, clock, onRefCaches }: TaskTracker
   }
 
   useLayoutEffect(() => {
-    // A null ref also runs when a filter hides a task that still exists, so the
-    // callback caches are pruned from the committed task ids instead.
+    // A null ref also runs when a filter hides a task that still exists, so
+    // callbacks are pruned from the committed task ids instead.
     const liveIds = new Set(store.tasks.map((task) => task.id));
-    pruneMissingIds(doneRefCallbacks.current, liveIds);
-    pruneMissingIds(deleteRefCallbacks.current, liveIds);
-    pruneMissingIds(doneRefs.current, liveIds);
-    pruneMissingIds(deleteRefs.current, liveIds);
+    doneRefs.current.prune(liveIds);
+    deleteRefs.current.prune(liveIds);
 
     const doneId = pendingDoneFocus.current;
     if (doneId) {
@@ -95,12 +79,6 @@ export function TaskTrackerApp({ storage, now, clock, onRefCaches }: TaskTracker
       } else if (titleRef.current) {
         titleRef.current.focus();
       }
-    }
-    if (onRefCaches) {
-      onRefCaches({
-        done: doneRefCallbacks.current.size,
-        delete: deleteRefCallbacks.current.size,
-      });
     }
   });
 
@@ -150,37 +128,9 @@ export function TaskTrackerApp({ storage, now, clock, onRefCaches }: TaskTracker
     );
   }
 
-  const doneRef = useCallback((id: string) => {
-    const cached = doneRefCallbacks.current.get(id);
-    if (cached) {
-      return cached;
-    }
-    const callback: RefCallback<HTMLInputElement> = (node) => {
-      if (node) {
-        doneRefs.current.set(id, node);
-      } else {
-        doneRefs.current.delete(id);
-      }
-    };
-    doneRefCallbacks.current.set(id, callback);
-    return callback;
-  }, []);
+  const doneRef = useCallback((id: string) => doneRefs.current.refFor(id), []);
 
-  const deleteRef = useCallback((id: string) => {
-    const cached = deleteRefCallbacks.current.get(id);
-    if (cached) {
-      return cached;
-    }
-    const callback: RefCallback<HTMLButtonElement> = (node) => {
-      if (node) {
-        deleteRefs.current.set(id, node);
-      } else {
-        deleteRefs.current.delete(id);
-      }
-    };
-    deleteRefCallbacks.current.set(id, callback);
-    return callback;
-  }, []);
+  const deleteRef = useCallback((id: string) => deleteRefs.current.refFor(id), []);
 
   const ready = store.status === 'ready';
   const notice: NoticeMode = store.notice;
@@ -201,6 +151,7 @@ export function TaskTrackerApp({ storage, now, clock, onRefCaches }: TaskTracker
       <TaskCounts tasks={store.tasks} ready={ready} />
       <TaskList
         tasks={visibleTasks}
+        sourceTasks={store.tasks}
         today={today}
         ready={ready}
         doneRef={doneRef}

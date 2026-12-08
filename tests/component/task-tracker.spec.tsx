@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
 import HomePage from '../../app/page';
-import { TaskTrackerApp, type RefCacheCounts } from '../../components/TaskTrackerApp';
+import { TaskTrackerApp } from '../../components/TaskTrackerApp';
 import styles from '../../components/task-tracker.module.css';
 import type { Task } from '../../lib/domain';
 import { STORAGE_KEY, STORAGE_NOTICE, STORAGE_RELOAD_NOTICE, backupKey, type StorageLike } from '../../lib/storage';
@@ -192,35 +192,36 @@ test('P2 marks a task done and P3 deletes it with the v0.1.0 names and focus ord
   expect(emptied).toEqual({ version: 1, tasks: [] });
 });
 
-test('deleting a task drops its ref callbacks, and hiding one does not', () => {
+test('hiding a task keeps its control, and deleting a filtered-out task still moves focus', () => {
   const store = memoryStorage({
     [STORAGE_KEY]: envelope([
       task({ id: 'a', title: 'Prepare Q1 report', done: false }),
-      task({ id: 'b', title: 'File taxes', owner: 'Amir', done: true }),
+      task({ id: 'b', title: 'File taxes', owner: 'Amir', done: true, createdAt: 2 }),
+      task({ id: 'c', title: 'Book the offsite', owner: 'Lina', done: false, createdAt: 3 }),
     ]),
   });
-  const counts: RefCacheCounts[] = [];
-  render(
-    <TaskTrackerApp
-      storage={store}
-      onRefCaches={(next) => {
-        counts.push(next);
-      }}
-    />,
-  );
-  const latest = () => counts[counts.length - 1];
-  expect(latest()).toEqual({ done: 2, delete: 2 });
+  render(<TaskTrackerApp storage={store} />);
 
   fireEvent.click(screen.getByRole('radio', { name: 'Open' }));
   expect(screen.queryByText('File taxes')).toBeNull();
-  expect(latest()).toEqual({ done: 2, delete: 2 });
-
-  fireEvent.click(screen.getByRole('button', { name: 'Delete task Prepare Q1 report' }), { detail: 1 });
-  expect(latest()).toEqual({ done: 1, delete: 1 });
+  fireEvent.click(screen.getByRole('radio', { name: 'All' }));
+  const hiddenBox = screen.getByRole('checkbox', { name: 'Mark "File taxes" as done' });
+  hiddenBox.focus();
+  expect((hiddenBox as HTMLInputElement).checked).toBe(true);
+  expect(document.activeElement).toBe(hiddenBox);
 
   fireEvent.click(screen.getByRole('radio', { name: 'Done' }));
+  expect(screen.queryByText('Prepare Q1 report')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Delete task File taxes' }), { detail: 1 });
-  expect(latest()).toEqual({ done: 0, delete: 0 });
+  expect(screen.queryByText('File taxes')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByLabelText('Title'));
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete task Prepare Q1 report' }), { detail: 1 });
+  expect(screen.queryByText('File taxes')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete task Book the offsite' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Mark "Book the offsite" as done' }));
+  expect(document.activeElement).toBe(screen.getByLabelText('Title'));
 });
 
 test('a double-click does not delete the task that moves under the pointer', () => {
