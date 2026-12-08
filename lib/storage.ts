@@ -2,6 +2,12 @@ import { isRealISODate, OWNER_MAX, TITLE_MAX, type Task } from './domain';
 
 export const STORAGE_KEY = 'iopexTaskTracker.v1';
 export const STORAGE_VERSION = 1;
+export const STORAGE_NOTICE = "Tasks can't be saved in this browser.";
+export const STORAGE_RELOAD_NOTICE =
+  "Tasks can't be saved in this browser. Reload the page to see the latest tasks.";
+
+export type BackupKind = 'corrupt' | 'unsupported' | 'dropped';
+export type PendingKind = 'unsupported' | 'dropped';
 
 export type StorageLike = {
   length?: number;
@@ -18,13 +24,41 @@ export type ParsedEnvelope = {
   warning: string;
   backup: boolean;
   persist: boolean;
+  truncated: number;
+  dropped: number;
+  pendingKind: PendingKind | null;
+};
+
+export type PendingBackup = {
+  kind: BackupKind;
+  raw: string;
 };
 
 export type StoredState = {
   tasks: Task[];
   persist: boolean;
   available: boolean;
-  keepStoredRaw?: boolean;
+  keepStoredRaw: boolean;
+  pendingBackup: PendingBackup | null;
+  loadedRaw: string | null;
+};
+
+export type CommitContext = {
+  keepStoredRaw: boolean;
+  pendingBackup: PendingBackup | null;
+  loadedRaw: string | null;
+  safeToSave: boolean;
+};
+
+export type CommitResult = {
+  saved: boolean;
+  keepStoredRaw: boolean;
+  pendingBackup: PendingBackup | null;
+  loadedRaw: string | null;
+  safeToSave: boolean;
+  conflict: boolean;
+  available: boolean;
+  attemptedSave: boolean;
 };
 
 export function defaultStorage(): StorageLike | null {
@@ -38,36 +72,60 @@ export function defaultStorage(): StorageLike | null {
   }
 }
 
-export function normalizeTask(value: unknown): Task | null {
-  if (!value || typeof value !== 'object') {
-    return null;
+function clipText(value: string, max: number): { text: string; truncated: boolean } {
+  const trimmed = value.trim();
+  if (trimmed.length <= max) {
+    return { text: trimmed, truncated: false };
+  }
+  return { text: trimmed.slice(0, max).trim(), truncated: true };
+}
+
+function normalizeStoredTask(value: unknown): { task: Task | null; truncated: boolean } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { task: null, truncated: false };
   }
   const record = value as Record<string, unknown>;
   if (typeof record.id !== 'string' || record.id.length === 0) {
-    return null;
+    return { task: null, truncated: false };
   }
-  const title = typeof record.title === 'string' ? record.title.trim() : '';
-  const owner = typeof record.owner === 'string' ? record.owner.trim() : '';
-  if (title.length < 1 || title.length > TITLE_MAX) {
-    return null;
+  if (typeof record.title !== 'string' || typeof record.owner !== 'string') {
+    return { task: null, truncated: false };
   }
-  if (owner.length < 1 || owner.length > OWNER_MAX) {
-    return null;
+  const title = clipText(record.title, TITLE_MAX);
+  const owner = clipText(record.owner, OWNER_MAX);
+  if (title.text.length < 1 || owner.text.length < 1) {
+    return { task: null, truncated: false };
   }
-  if (!isRealISODate(record.dueDate)) {
-    return null;
-  }
-  if (typeof record.done !== 'boolean') {
-    return null;
+  if (!isRealISODate(record.dueDate) || typeof record.done !== 'boolean') {
+    return { task: null, truncated: false };
   }
   return {
-    id: record.id,
-    title,
-    owner,
-    dueDate: record.dueDate,
-    done: record.done,
-    createdAt: typeof record.createdAt === 'number' && Number.isFinite(record.createdAt) ? record.createdAt : 0,
+    task: {
+      id: record.id,
+      title: title.text,
+      owner: owner.text,
+      dueDate: record.dueDate,
+      done: record.done,
+      createdAt: typeof record.createdAt === 'number' && Number.isFinite(record.createdAt) ? record.createdAt : 0,
+    },
+    truncated: title.truncated || owner.truncated,
   };
+}
+
+export function normalizeTask(value: unknown): Task | null {
+  return normalizeStoredTask(value).task;
+}
+
+function envelopeWarning(dropped: number, truncated: number): string {
+  const parts: string[] = [];
+  if (dropped > 0) {
+    parts.push('Dropped invalid task tracker entries.');
+  }
+  if (truncated > 0) {
+    const noun = truncated === 1 ? 'entry' : 'entries';
+    parts.push('Truncated ' + truncated + ' task tracker ' + noun + '.');
+  }
+  return parts.join(' ');
 }
 
 export function parseStoredEnvelope(raw: string): ParsedEnvelope {
@@ -89,6 +147,9 @@ export function parseStoredEnvelope(raw: string): ParsedEnvelope {
       warning: 'Ignoring task tracker data from an unsupported version.',
       backup: false,
       persist: false,
+      truncated: 0,
+      dropped: 0,
+      pendingKind: 'unsupported',
     };
   }
 
@@ -99,21 +160,30 @@ export function parseStoredEnvelope(raw: string): ParsedEnvelope {
   const tasks: Task[] = [];
   const seenIds = Object.create(null) as Record<string, boolean>;
   let dropped = 0;
+  let truncated = 0;
   for (let i = 0; i < record.tasks.length; i += 1) {
-    const task = normalizeTask(record.tasks[i]);
+    const normalized = normalizeStoredTask(record.tasks[i]);
+    const task = normalized.task;
     if (!task || seenIds[task.id]) {
       dropped += 1;
     } else {
       seenIds[task.id] = true;
       tasks.push(task);
+      if (normalized.truncated) {
+        truncated += 1;
+      }
     }
   }
 
+  const changed = dropped > 0 || truncated > 0;
   return {
     tasks,
-    warning: dropped ? 'Dropped invalid task tracker entries.' : '',
+    warning: envelopeWarning(dropped, truncated),
     backup: false,
     persist: true,
+    truncated,
+    dropped,
+    pendingKind: changed ? 'dropped' : null,
   };
 }
 
@@ -123,11 +193,18 @@ function corrupt(): ParsedEnvelope {
     warning: 'Ignoring corrupt task tracker data.',
     backup: true,
     persist: true,
+    truncated: 0,
+    dropped: 0,
+    pendingKind: null,
   };
 }
 
+export function backupKey(kind: BackupKind, stamp: number | string): string {
+  return STORAGE_KEY + '.' + kind + '-' + stamp;
+}
+
 export function corruptBackupKey(stamp: number | string): string {
-  return STORAGE_KEY + '.corrupt-' + stamp;
+  return backupKey('corrupt', stamp);
 }
 
 function storageKeys(store: StorageLike): string[] {
@@ -150,8 +227,8 @@ function storageKeys(store: StorageLike): string[] {
   return keys;
 }
 
-function hasIdenticalCorruptBackup(store: StorageLike, raw: string): boolean {
-  const prefix = STORAGE_KEY + '.corrupt-';
+function hasIdenticalBackup(store: StorageLike, kind: BackupKind, raw: string): boolean {
+  const prefix = STORAGE_KEY + '.' + kind + '-';
   const keys = storageKeys(store);
   for (let i = 0; i < keys.length; i += 1) {
     const key = keys[i];
@@ -169,15 +246,15 @@ function hasIdenticalCorruptBackup(store: StorageLike, raw: string): boolean {
   return false;
 }
 
-export function writeCorruptBackup(store: StorageLike, raw: string, now?: NowFn): boolean {
+export function writeBackup(store: StorageLike, kind: BackupKind, raw: string, now?: NowFn): boolean {
   if (!store || typeof store.setItem !== 'function') {
     return false;
   }
-  if (hasIdenticalCorruptBackup(store, raw)) {
+  if (hasIdenticalBackup(store, kind, raw)) {
     return true;
   }
   const stamp = typeof now === 'function' ? now() : Date.now();
-  const baseKey = corruptBackupKey(stamp);
+  const baseKey = backupKey(kind, stamp);
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const key = attempt === 0 ? baseKey : baseKey + '-' + attempt;
     try {
@@ -201,11 +278,26 @@ export function writeCorruptBackup(store: StorageLike, raw: string, now?: NowFn)
   return false;
 }
 
+export function writeCorruptBackup(store: StorageLike, raw: string, now?: NowFn): boolean {
+  return writeBackup(store, 'corrupt', raw, now);
+}
+
+function unavailableState(): StoredState {
+  return {
+    tasks: [],
+    persist: false,
+    available: false,
+    keepStoredRaw: false,
+    pendingBackup: null,
+    loadedRaw: null,
+  };
+}
+
 export function readStoredState(storage?: StorageLike | null, now?: NowFn): StoredState {
   const store = storage || defaultStorage();
   if (!store || typeof store.getItem !== 'function') {
     console.warn('Task tracker storage is unavailable.');
-    return { tasks: [], persist: false, available: false };
+    return unavailableState();
   }
 
   let raw: string | null;
@@ -213,26 +305,46 @@ export function readStoredState(storage?: StorageLike | null, now?: NowFn): Stor
     raw = store.getItem(STORAGE_KEY);
   } catch {
     console.warn('Task tracker storage is unavailable.');
-    return { tasks: [], persist: false, available: false };
+    return unavailableState();
   }
 
   if (raw == null) {
-    return { tasks: [], persist: true, available: true };
+    return {
+      tasks: [],
+      persist: true,
+      available: true,
+      keepStoredRaw: false,
+      pendingBackup: null,
+      loadedRaw: null,
+    };
   }
 
   const parsed = parseStoredEnvelope(raw);
   if (parsed.warning) {
     console.warn(parsed.warning);
   }
-  let backedUp = true;
+
+  let keepStoredRaw = false;
+  let persist = parsed.persist;
+  let pendingBackup: PendingBackup | null = null;
   if (parsed.backup) {
-    backedUp = writeCorruptBackup(store, raw, now);
+    const backedUp = writeBackup(store, 'corrupt', raw, now);
+    if (!backedUp) {
+      keepStoredRaw = true;
+      persist = false;
+      pendingBackup = { kind: 'corrupt', raw };
+    }
+  } else if (parsed.pendingKind) {
+    pendingBackup = { kind: parsed.pendingKind, raw };
   }
+
   return {
     tasks: parsed.tasks,
-    persist: parsed.persist && backedUp,
+    persist,
     available: true,
-    keepStoredRaw: parsed.backup && !backedUp,
+    keepStoredRaw,
+    pendingBackup,
+    loadedRaw: raw,
   };
 }
 
@@ -240,7 +352,7 @@ export function loadTasks(storage?: StorageLike | null, now?: NowFn): Task[] {
   return readStoredState(storage, now).tasks;
 }
 
-export function saveTasks(tasks: Task[], storage?: StorageLike | null): boolean {
+export function saveTasks(tasks: readonly Task[], storage?: StorageLike | null): boolean {
   const store = storage || defaultStorage();
   if (!store || typeof store.setItem !== 'function') {
     console.warn('Task tracker storage is unavailable.');
@@ -253,4 +365,99 @@ export function saveTasks(tasks: Task[], storage?: StorageLike | null): boolean 
     console.warn('Task tracker storage is unavailable.');
     return false;
   }
+}
+
+function commitBase(context: CommitContext, partial: Partial<CommitResult>): CommitResult {
+  return {
+    saved: false,
+    keepStoredRaw: context.keepStoredRaw,
+    pendingBackup: context.pendingBackup,
+    loadedRaw: context.loadedRaw,
+    safeToSave: context.safeToSave,
+    conflict: false,
+    available: true,
+    attemptedSave: false,
+    ...partial,
+  };
+}
+
+// Writes a deferred backup only when the main key still holds the raw string
+// seen at load. Another tab's write blocks both the backup and the overwrite.
+export function commitTasks(
+  tasks: readonly Task[],
+  storage: StorageLike | null | undefined,
+  context: CommitContext,
+  now?: NowFn,
+): CommitResult {
+  const store = storage || defaultStorage();
+  if (!store || typeof store.setItem !== 'function' || typeof store.getItem !== 'function') {
+    console.warn('Task tracker storage is unavailable.');
+    return commitBase(context, { available: false, safeToSave: false });
+  }
+
+  let pending = context.pendingBackup;
+  let keepStoredRaw = context.keepStoredRaw;
+  let safeToSave = context.safeToSave;
+  let loadedRaw = context.loadedRaw;
+
+  if (pending) {
+    let current: string | null;
+    try {
+      current = store.getItem(STORAGE_KEY);
+    } catch {
+      console.warn('Task tracker storage is unavailable.');
+      return commitBase(context, { available: false, safeToSave: false });
+    }
+    if (current !== pending.raw) {
+      return commitBase(context, {
+        conflict: true,
+        keepStoredRaw: false,
+        pendingBackup: null,
+        safeToSave: false,
+      });
+    }
+    const backedUp = writeBackup(store, pending.kind, pending.raw, now);
+    if (!backedUp) {
+      return commitBase(context, {
+        keepStoredRaw: true,
+        pendingBackup: pending,
+        safeToSave: false,
+      });
+    }
+    pending = null;
+    keepStoredRaw = false;
+    safeToSave = true;
+    loadedRaw = null;
+  }
+
+  if (!safeToSave) {
+    return commitBase(context, {
+      keepStoredRaw,
+      pendingBackup: pending,
+      loadedRaw,
+      safeToSave: false,
+    });
+  }
+
+  const saved = saveTasks(tasks, store);
+  if (!saved) {
+    return commitBase(context, {
+      keepStoredRaw,
+      pendingBackup: pending,
+      loadedRaw,
+      safeToSave: true,
+      attemptedSave: true,
+    });
+  }
+
+  return {
+    saved: true,
+    keepStoredRaw: false,
+    pendingBackup: null,
+    loadedRaw: null,
+    safeToSave: true,
+    conflict: false,
+    available: true,
+    attemptedSave: true,
+  };
 }

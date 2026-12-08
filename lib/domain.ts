@@ -28,9 +28,25 @@ export type ValidationResult = {
   errors: FieldErrors;
 };
 
+export type AddTaskResult = {
+  tasks: Task[];
+  task: Task | null;
+};
+
+export type ToggleResult = {
+  tasks: Task[];
+  changed: boolean;
+};
+
+export type DeleteResult = {
+  tasks: Task[];
+  removed: boolean;
+};
+
 export type AddSubmission = {
   ok: boolean;
   task: Task | null;
+  tasks: Task[];
   errors: FieldErrors;
   focus: string;
   announcement: string;
@@ -121,49 +137,58 @@ export function createTask(input: { title: string; owner: string; dueDate: strin
   };
 }
 
-export function addTask(tasks: Task[], input: unknown, deps?: TaskDeps): Task | null {
+function copyTasks(tasks: readonly Task[] | null | undefined): Task[] {
+  return Array.isArray(tasks) ? [...tasks] : [];
+}
+
+export function addTask(
+  tasks: readonly Task[] | null | undefined,
+  input: unknown,
+  deps?: TaskDeps,
+): AddTaskResult {
+  const list = copyTasks(tasks);
   if (!validateTaskInput(input).ok || !input || typeof input !== 'object') {
-    return null;
+    return { tasks: list, task: null };
   }
   const source = input as { title: string; owner: string; dueDate: string };
   const task = createTask(source, deps);
-  tasks.push(task);
-  return task;
+  return { tasks: list.concat(task), task };
 }
 
-export function toggleDone(tasks: Task[] | null | undefined, id: string, done?: boolean): boolean {
-  const task = findTask(tasks, id);
-  if (!task) {
-    return false;
-  }
-  task.done = typeof done === 'boolean' ? done : !task.done;
-  return true;
-}
-
-export function deleteTask(tasks: Task[] | null | undefined, id: string): boolean {
+export function toggleDone(
+  tasks: readonly Task[] | null | undefined,
+  id: string,
+  done?: boolean,
+): ToggleResult {
   if (!Array.isArray(tasks)) {
-    return false;
+    return { tasks: [], changed: false };
+  }
+  const index = findTaskIndex(tasks, id);
+  const current = index === -1 ? undefined : tasks[index];
+  if (!current) {
+    return { tasks: [...tasks], changed: false };
+  }
+  const nextDone = typeof done === 'boolean' ? done : !current.done;
+  const next = [...tasks];
+  next[index] = { ...current, done: nextDone };
+  return { tasks: next, changed: true };
+}
+
+export function deleteTask(tasks: readonly Task[] | null | undefined, id: string): DeleteResult {
+  if (!Array.isArray(tasks)) {
+    return { tasks: [], removed: false };
   }
   const index = findTaskIndex(tasks, id);
   if (index === -1) {
-    return false;
+    return { tasks: [...tasks], removed: false };
   }
-  tasks.splice(index, 1);
-  return true;
+  return {
+    tasks: [...tasks.slice(0, index), ...tasks.slice(index + 1)],
+    removed: true,
+  };
 }
 
-function findTask(tasks: Task[] | null | undefined, id: string): Task | null {
-  if (!Array.isArray(tasks)) {
-    return null;
-  }
-  const index = findTaskIndex(tasks, id);
-  return index === -1 ? null : (tasks[index] ?? null);
-}
-
-function findTaskIndex(tasks: Task[] | null | undefined, id: string): number {
-  if (!Array.isArray(tasks)) {
-    return -1;
-  }
+function findTaskIndex(tasks: readonly Task[], id: string): number {
   for (let i = 0; i < tasks.length; i += 1) {
     const item = tasks[i];
     if (item && item.id === id) {
@@ -196,22 +221,28 @@ function firstInvalidField(errors: FieldErrors): string {
   return '';
 }
 
-export function applyAddSubmission(tasks: Task[], input: unknown, deps?: TaskDeps): AddSubmission {
+export function applyAddSubmission(
+  tasks: readonly Task[] | null | undefined,
+  input: unknown,
+  deps?: TaskDeps,
+): AddSubmission {
   const validation = validateTaskInput(input);
   if (!validation.ok) {
     return {
       ok: false,
       task: null,
+      tasks: copyTasks(tasks),
       errors: validation.errors,
       focus: firstInvalidField(validation.errors),
       announcement: '',
     };
   }
-  const task = addTask(tasks, input, deps);
-  if (!task) {
+  const added = addTask(tasks, input, deps);
+  if (!added.task) {
     return {
       ok: false,
       task: null,
+      tasks: added.tasks,
       errors: validation.errors,
       focus: '',
       announcement: '',
@@ -219,7 +250,8 @@ export function applyAddSubmission(tasks: Task[], input: unknown, deps?: TaskDep
   }
   return {
     ok: true,
-    task,
+    task: added.task,
+    tasks: added.tasks,
     errors: {},
     focus: 'title',
     announcement: 'Task added',
